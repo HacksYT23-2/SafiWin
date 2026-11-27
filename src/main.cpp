@@ -1,642 +1,627 @@
+#define NOMINMAX
 #define UNICODE
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
+#define INITGUID
 #include <windows.h>
-#include <windowsx.h>
-#include <objidl.h>
-#include <algorithm>
-#include <functional>
+#include <dwmapi.h>
+#include <commctrl.h>
+#include <shellapi.h>
 #include <string>
 #include <vector>
-#include <cmath>
-using std::min; using std::max;
-#include <gdiplus.h>
+#include <algorithm>
 #include "WebView2.h"
-using namespace Gdiplus;
 
-// ---------- COM callback helper ----------
-template<class H, class A, class B>
-class Cb : public H {
-    ULONG m_ref = 1;
-    std::function<HRESULT(A, B)> m_fn;
-public:
-    explicit Cb(std::function<HRESULT(A, B)> fn) : m_fn(std::move(fn)) {}
-    ULONG   STDMETHODCALLTYPE AddRef()  override { return ++m_ref; }
-    ULONG   STDMETHODCALLTYPE Release() override { ULONG n = --m_ref; if (!n) delete this; return n; }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** p) override { *p = this; AddRef(); return S_OK; }
-    HRESULT STDMETHODCALLTYPE Invoke(A a, B b) override { return m_fn(a, b); }
-};
-using EnvCb   = Cb<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>;
-using CtrlCb  = Cb<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>;
-using SrcCb   = Cb<ICoreWebView2SourceChangedEventHandler, ICoreWebView2*, ICoreWebView2SourceChangedEventArgs*>;
-using TitleCb = Cb<ICoreWebView2DocumentTitleChangedEventHandler, ICoreWebView2*, IUnknown*>;
-using NewWinCb= Cb<ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs*>;
-using NavStartCb = Cb<ICoreWebView2NavigationStartingEventHandler, ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*>;
-using NavDoneCb  = Cb<ICoreWebView2NavigationCompletedEventHandler, ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*>;
-using AccCb   = Cb<ICoreWebView2AcceleratorKeyPressedEventHandler, ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs*>;
+// ── IDs ──────────────────────────────────────────────────────
+#define ID_BACK          101
+#define ID_FORWARD       102
+#define ID_REFRESH       103
+#define ID_ADDRESS       104
+#define ID_SHARE_BTN     105
+#define ID_SIDEBAR_BTN   106
+#define ID_SHARE_COPY    201
+#define ID_SHARE_BROWSER 202
+#define ID_BM_ADD        203
 
-// ---------- State ----------
-enum { H_NONE, H_CLOSE, H_MIN, H_MAX, H_SIDEBAR, H_BACK, H_FWD, H_SHARE, H_NEWTAB,
-       H_OVERVIEW, H_PILL, H_RELOAD, H_TAB, H_TABCLOSE };
-struct Hit {
-    int id = H_NONE, idx = -1;
-    bool operator==(const Hit& o) const { return id == o.id && idx == o.idx; }
-    bool operator!=(const Hit& o) const { return !(*this == o); }
-};
+// ── Layout ───────────────────────────────────────────────────
+#define TAB_H       34
+#define TOOLBAR_H   46
+#define CHROME_H    (TAB_H + TOOLBAR_H)
+#define TAB_MAX_W   176
+#define TAB_MIN_W   72
+#define TAB_CLS_W   16
+#define SIDEBAR_W   260
+
+// ── Colors ───────────────────────────────────────────────────
+#define COL_CHROME     RGB(237,237,242)
+#define COL_TAB_ACT    RGB(255,255,255)
+#define COL_TAB_HOV    RGB(222,222,230)
+#define COL_TAB_NRM    RGB(210,210,218)
+#define COL_ADDR_BG    RGB(242,242,247)
+#define COL_SIDEBAR_BG RGB(246,246,251)
+#define COL_TEXT       RGB(28,28,30)
+#define COL_SUBTEXT    RGB(110,110,116)
+#define COL_BORDER     RGB(200,200,207)
+
+// ── Types ────────────────────────────────────────────────────
+struct Bookmark { std::wstring url, title; };
 struct Tab {
-    ICoreWebView2Controller* ctrl = nullptr;
-    ICoreWebView2* wv = nullptr;
-    std::wstring title, url;
-    bool loading = false, dead = false;
+    int                      id         = 0;
+    ICoreWebView2Controller* controller = nullptr;
+    ICoreWebView2*           webview    = nullptr;
+    std::wstring             url        = L"safari://newtab";
+    std::wstring             title      = L"New Tab";
 };
 
-static HWND g_hwnd = nullptr, g_edit = nullptr;
-static int  g_dpi = 96;
-static bool g_active = true, g_editing = false;
-static HFONT  g_editFont = nullptr;
-static HBRUSH g_white = nullptr;
-static ICoreWebView2Environment* g_env = nullptr;
-static std::vector<Tab*> g_tabs;
-static int g_cur = -1;
-static Hit g_hover;
+// ── Globals ──────────────────────────────────────────────────
+static HWND g_hwnd=nullptr, g_addrBar=nullptr;
+static HWND g_back=nullptr, g_forward=nullptr, g_refresh=nullptr;
+static HWND g_shareBtn=nullptr, g_sidebarBtn=nullptr;
+static ICoreWebView2Environment* g_env=nullptr;
 
-static int   S(int v)   { return MulDiv(v, g_dpi, 96); }
-static float F(float v) { return v * g_dpi / 96.f; }
-static Tab*  Cur()      { return (g_cur >= 0 && g_cur < (int)g_tabs.size()) ? g_tabs[g_cur] : nullptr; }
-static int   ChromeH()  { return S(52) + (g_tabs.size() > 1 ? S(30) : 0); }
-static int   CW()       { RECT r; GetClientRect(g_hwnd, &r); return r.right; }
-static void  Redraw()   { if (g_hwnd) { RECT r = {0, 0, 20000, S(90)}; InvalidateRect(g_hwnd, &r, FALSE); } }
+static std::vector<Tab>      g_tabs;
+static int  g_activeTab=-1, g_nextTabId=0, g_hoverTab=-1;
+static bool g_sidebarVisible=false;
 
-static std::wstring DisplayText(const std::wstring& u) {
-    if (u.empty() || u == L"about:blank") return L"";
-    size_t p = u.find(L"://");
-    std::wstring s = (p == std::wstring::npos) ? u : u.substr(p + 3);
-    size_t e = s.find_first_of(L"/?#");
-    if (e != std::wstring::npos) s = s.substr(0, e);
-    if (s.rfind(L"www.", 0) == 0) s = s.substr(4);
-    return s;
+static std::vector<Bookmark> g_bookmarks={
+    {L"https://www.google.com",L"Google"},
+    {L"https://www.youtube.com",L"YouTube"},
+    {L"https://www.github.com",L"GitHub"},
+    {L"https://www.reddit.com",L"Reddit"},
+    {L"https://www.apple.com",L"Apple"},
+};
+
+static HBRUSH g_brChrome=nullptr, g_brAddr=nullptr, g_brSidebar=nullptr;
+static HFONT  g_font=nullptr, g_boldFont=nullptr, g_iconFont=nullptr;
+static WNDPROC g_addrOrig=nullptr;
+
+// ── Homepage ─────────────────────────────────────────────────
+static const char* HP_HTML=R"(<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Start Page</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,'Segoe UI',sans-serif;background:linear-gradient(135deg,#e8eaf6,#fce4ec 50%,#e3f2fd);min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#1c1c1e}
+.clock{font-size:68px;font-weight:200;letter-spacing:-2px;margin-bottom:4px}
+.date{font-size:17px;color:#6e6e73;margin-bottom:44px}
+.search{background:rgba(255,255,255,.75);backdrop-filter:blur(20px);border-radius:22px;padding:12px 22px;width:520px;font-size:16px;border:1px solid rgba(0,0,0,.08);outline:none;color:#1c1c1e;text-align:center;box-shadow:0 2px 20px rgba(0,0,0,.08);transition:box-shadow .2s}
+.search:focus{box-shadow:0 2px 30px rgba(0,0,0,.15);background:rgba(255,255,255,.95)}
+.search::placeholder{color:#8e8e93}
+.favs{margin-top:48px;display:flex;gap:24px;flex-wrap:wrap;justify-content:center}
+.fav{display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer}
+.icon{width:56px;height:56px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:24px;box-shadow:0 2px 12px rgba(0,0,0,.12);background:rgba(255,255,255,.85);transition:transform .15s}
+.fav:hover .icon{transform:scale(1.08)}
+.label{font-size:11px;color:#6e6e73}
+</style></head><body>
+<div class="clock" id="c">00:00</div>
+<div class="date" id="d"></div>
+<input class="search" id="s" placeholder="Search or enter website name" autofocus>
+<div class="favs">
+  <div class="fav" onclick="go('https://www.google.com')"><div class="icon">🔍</div><span class="label">Google</span></div>
+  <div class="fav" onclick="go('https://www.youtube.com')"><div class="icon">▶️</div><span class="label">YouTube</span></div>
+  <div class="fav" onclick="go('https://www.github.com')"><div class="icon">🐙</div><span class="label">GitHub</span></div>
+  <div class="fav" onclick="go('https://www.reddit.com')"><div class="icon">🤖</div><span class="label">Reddit</span></div>
+  <div class="fav" onclick="go('https://twitter.com')"><div class="icon">🐦</div><span class="label">Twitter</span></div>
+  <div class="fav" onclick="go('https://www.apple.com')"><div class="icon">🍎</div><span class="label">Apple</span></div>
+</div>
+<script>
+function tick(){var n=new Date(),h=String(n.getHours()).padStart(2,'0'),m=String(n.getMinutes()).padStart(2,'0');document.getElementById('c').textContent=h+':'+m;var dy=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],mo=['January','February','March','April','May','June','July','August','September','October','November','December'];document.getElementById('d').textContent=dy[n.getDay()]+', '+mo[n.getMonth()]+' '+n.getDate();}
+tick();setInterval(tick,10000);
+function go(u){location.href=u;}
+document.getElementById('s').addEventListener('keydown',function(e){if(e.key!=='Enter')return;var v=this.value.trim();if(!v)return;location.href=/^https?:\/\//i.test(v)?v:(/^[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/.test(v)&&!v.includes(' '))?'https://'+v:'https://www.google.com/search?q='+encodeURIComponent(v);});
+</script></body></html>)";
+
+// ── Forward declarations ──────────────────────────────────────
+static void NavigateTo(std::wstring url);
+static void LoadHomepage(ICoreWebView2* wv=nullptr);
+static void UpdateBounds();
+static void UpdateToolbarButtons();
+static void CreateNewTab(std::wstring url=L"");
+static void SwitchToTab(int idx);
+static void CloseTab(int idx);
+
+// ── Helpers ───────────────────────────────────────────────────
+static int CalcTabWidth(){
+    if(g_tabs.empty())return TAB_MAX_W;
+    RECT rc;GetClientRect(g_hwnd,&rc);
+    int w=(rc.right-44)/(int)g_tabs.size();
+    return (std::max)(TAB_MIN_W,(std::min)(TAB_MAX_W,w));
+}
+static int  TabLeft(int i){return i*CalcTabWidth();}
+static int  HitTestTab(int x,int y){
+    if(y<0||y>=TAB_H)return -1;
+    int i=x/CalcTabWidth();
+    return(i>=0&&i<(int)g_tabs.size())?i:-1;
+}
+static bool IsCloseHit(int x,int y,int i){
+    int tw=CalcTabWidth(),x0=TabLeft(i)+tw-TAB_CLS_W-6,y0=(TAB_H-TAB_CLS_W)/2;
+    return x>=x0&&x<=x0+TAB_CLS_W&&y>=y0&&y<=y0+TAB_CLS_W;
+}
+static bool IsNewTabHit(int x,int y){
+    int nx=(int)g_tabs.size()*CalcTabWidth()+6;
+    return y>=5&&y<TAB_H-4&&x>=nx&&x<nx+26;
+}
+static Tab* FindTab(int id){for(auto&t:g_tabs)if(t.id==id)return &t;return nullptr;}
+static int  TabIdx(int id){for(int i=0;i<(int)g_tabs.size();i++)if(g_tabs[i].id==id)return i;return -1;}
+
+static void EnableRoundedCorners(HWND hwnd){
+    DWORD p=2;DwmSetWindowAttribute(hwnd,33,&p,sizeof(p));
+    MARGINS m={1,1,1,1};DwmExtendFrameIntoClientArea(hwnd,&m);
 }
 
-// ---------- Geometry ----------
-static POINT BtnPos(int id, int w) {
-    int y = S(26);
-    switch (id) {
-    case H_CLOSE:    return POINT{S(20), y};
-    case H_MIN:      return POINT{S(40), y};
-    case H_MAX:      return POINT{S(60), y};
-    case H_SIDEBAR:  return POINT{S(104), y};
-    case H_BACK:     return POINT{S(146), y};
-    case H_FWD:      return POINT{S(178), y};
-    case H_SHARE:    return POINT{w - S(100), y};
-    case H_NEWTAB:   return POINT{w - S(64), y};
-    case H_OVERVIEW: return POINT{w - S(28), y};
+static void UpdateBounds(){
+    for(int i=0;i<(int)g_tabs.size();i++){
+        if(!g_tabs[i].controller)continue;
+        bool act=(i==g_activeTab);
+        g_tabs[i].controller->put_IsVisible(act?TRUE:FALSE);
+        if(act){
+            RECT rc;GetClientRect(g_hwnd,&rc);
+            rc.top+=CHROME_H;
+            rc.left+=g_sidebarVisible?SIDEBAR_W:0;
+            if(rc.top<rc.bottom&&rc.left<rc.right)
+                g_tabs[i].controller->put_Bounds(rc);
+        }
     }
-    return POINT{0, 0};
 }
-static RECT PillRect(int w) {
-    int left = S(200), right = w - S(140);
-    int pw = std::min(right - left, S(620));
-    if (pw < S(120)) pw = S(120);
-    int x = std::max(left, (w - pw) / 2);
-    return RECT{x, S(11), x + pw, S(41)};
-}
-static bool Near(int x, int y, POINT c, int r) { int dx = x - c.x, dy = y - c.y; return dx*dx + dy*dy <= r*r; }
 
-static Hit HitTest(int x, int y) {
-    int w = CW(); Hit h;
-    int ids[] = {H_CLOSE, H_MIN, H_MAX, H_SIDEBAR, H_BACK, H_FWD, H_SHARE, H_NEWTAB, H_OVERVIEW};
-    for (int id : ids)
-        if (Near(x, y, BtnPos(id, w), id <= H_MAX ? S(8) : S(14))) { h.id = id; return h; }
-    RECT p = PillRect(w);
-    if (!g_editing && Near(x, y, POINT{p.right - S(18), S(26)}, S(12))) { h.id = H_RELOAD; return h; }
-    if (x >= p.left && x < p.right && y >= p.top && y < p.bottom) { h.id = H_PILL; return h; }
-    if (g_tabs.size() > 1 && y >= S(52) && y < S(82)) {
-        int n = (int)g_tabs.size(), tw = w / n;
-        int i = std::min(x / tw, n - 1);
-        h.idx = i; h.id = H_TAB;
-        if (Near(x, y, POINT{i * tw + S(16), S(67)}, S(9))) h.id = H_TABCLOSE;
+static void LoadHomepage(ICoreWebView2* wv){
+    if(!wv){
+        if(g_activeTab<0||g_activeTab>=(int)g_tabs.size())return;
+        wv=g_tabs[g_activeTab].webview;
+        g_tabs[g_activeTab].url=L"safari://newtab";
+        g_tabs[g_activeTab].title=L"New Tab";
     }
-    return h;
+    if(!wv)return;
+    std::string h(HP_HTML);std::wstring w(h.begin(),h.end());
+    wv->NavigateToString(w.c_str());
+    SetWindowText(g_addrBar,L"safari://newtab");
 }
 
-// ---------- Tab / page logic ----------
-static void UpdateBounds() {
-    if (!g_hwnd) return;
-    RECT rc; GetClientRect(g_hwnd, &rc);
-    int e = IsZoomed(g_hwnd) ? 0 : S(3);   // thin margin keeps window edges grabbable
-    rc.top = ChromeH(); rc.left += e; rc.right -= e; rc.bottom -= e;
-    for (Tab* t : g_tabs) if (t->ctrl) t->ctrl->put_Bounds(rc);
-}
-static void UpdateTitle() {
-    Tab* t = Cur();
-    std::wstring s = (t && !t->title.empty()) ? t->title + L" \u2014 Safari" : L"Safari";
-    SetWindowText(g_hwnd, s.c_str());
-}
-static void FocusPage() {
-    Tab* t = Cur();
-    if (t && t->ctrl) t->ctrl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-}
-static void PlaceEdit() {
-    RECT p = PillRect(CW()); int eh = S(19);
-    SetWindowPos(g_edit, nullptr, p.left + S(14), p.top + (p.bottom - p.top - eh) / 2,
-                 p.right - p.left - S(28), eh, SWP_NOZORDER | SWP_NOACTIVATE);
-}
-static void BeginEdit(bool blank) {
-    Tab* t = Cur();
-    std::wstring s = (blank || !t || t->url == L"about:blank") ? L"" : t->url;
-    g_editing = true;
-    SetWindowText(g_edit, s.c_str());
-    PlaceEdit();
-    ShowWindow(g_edit, SW_SHOW);
-    SetFocus(g_edit);
-    SendMessage(g_edit, EM_SETSEL, 0, -1);
-    Redraw();
-}
-static void EndEdit() {
-    if (!g_editing) return;
-    g_editing = false;
-    ShowWindow(g_edit, SW_HIDE);
-    Redraw();
-}
-static std::wstring UrlEncode(const std::wstring& w) {
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
-    std::string u(n > 0 ? n - 1 : 0, '\0');
-    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, &u[0], n, nullptr, nullptr);
-    const char* hx = "0123456789ABCDEF";
-    std::wstring o;
-    for (unsigned char c : u) {
-        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-            c == '-' || c == '_' || c == '.' || c == '~') o += (wchar_t)c;
-        else if (c == ' ') o += L'+';
-        else { o += L'%'; o += (wchar_t)hx[c >> 4]; o += (wchar_t)hx[c & 15]; }
+static void NavigateTo(std::wstring url){
+    if(url.empty()||url==L"safari://newtab"){LoadHomepage();return;}
+    bool proto=url.find(L"://")!=std::wstring::npos;
+    bool dot  =url.find(L".")  !=std::wstring::npos;
+    bool space=url.find(L" ")  !=std::wstring::npos;
+    if(!proto){
+        if(!space&&dot)url=L"https://"+url;
+        else{std::wstring q;for(auto c:url)q+=(c==L' ')?L'+':c;url=L"https://www.google.com/search?q="+q;}
     }
-    return o;
-}
-static void NavigateTo(std::wstring s) {
-    size_t a = s.find_first_not_of(L" \t\r\n");
-    if (a == std::wstring::npos) return;
-    s = s.substr(a, s.find_last_not_of(L" \t\r\n") - a + 1);
-    std::wstring url;
-    bool hasScheme = s.find(L"://") != std::wstring::npos || s.rfind(L"about:", 0) == 0 || s.rfind(L"data:", 0) == 0;
-    bool local = s.rfind(L"localhost", 0) == 0;
-    bool hostLike = s.find(L' ') == std::wstring::npos && (s.find(L'.') != std::wstring::npos || local);
-    if (hasScheme) url = s;
-    else if (hostLike) url = (local ? L"http://" : L"https://") + s;
-    else url = L"https://www.google.com/search?q=" + UrlEncode(s);
-    Tab* t = Cur();
-    if (t && t->wv) t->wv->Navigate(url.c_str());
+    if(g_activeTab>=0&&g_activeTab<(int)g_tabs.size()){
+        g_tabs[g_activeTab].url=url;
+        if(g_tabs[g_activeTab].webview)g_tabs[g_activeTab].webview->Navigate(url.c_str());
+        SetWindowText(g_addrBar,url.c_str());
+    }
 }
 
-static void CreateTab(const std::wstring& url) {
-    if (!g_env) return;
-    Tab* t = new Tab;
-    t->url = url;
-    t->title = (url == L"about:blank") ? L"Start Page" : DisplayText(url);
-    if (Tab* c = Cur()) if (c->ctrl) c->ctrl->put_IsVisible(FALSE);
-    g_tabs.push_back(t);
-    g_cur = (int)g_tabs.size() - 1;
-    UpdateBounds(); UpdateTitle(); Redraw();
+static void UpdateToolbarButtons(){
+    if(g_activeTab<0||g_activeTab>=(int)g_tabs.size()||!g_tabs[g_activeTab].webview){
+        EnableWindow(g_back,FALSE);EnableWindow(g_forward,FALSE);return;
+    }
+    BOOL b=FALSE,f=FALSE;
+    g_tabs[g_activeTab].webview->get_CanGoBack(&b);
+    g_tabs[g_activeTab].webview->get_CanGoForward(&f);
+    EnableWindow(g_back,b);EnableWindow(g_forward,f);
+}
 
-    g_env->CreateCoreWebView2Controller(g_hwnd, new CtrlCb([t](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {
-        if (t->dead) { if (SUCCEEDED(hr) && c) c->Close(); delete t; return S_OK; }
-        if (FAILED(hr) || !c) { MessageBox(g_hwnd, L"Could not create web view.", L"Safari", MB_OK); return hr; }
-        t->ctrl = c; c->AddRef();
-        c->get_CoreWebView2(&t->wv);
-        c->put_IsVisible(Cur() == t ? TRUE : FALSE);
-        UpdateBounds();
+static void CopyToClipboard(const std::wstring& txt){
+    if(!OpenClipboard(g_hwnd))return;
+    EmptyClipboard();
+    size_t b=(txt.size()+1)*sizeof(wchar_t);
+    HGLOBAL hg=GlobalAlloc(GMEM_MOVEABLE,b);
+    if(hg){memcpy(GlobalLock(hg),txt.c_str(),b);GlobalUnlock(hg);SetClipboardData(CF_UNICODETEXT,hg);}
+    CloseClipboard();
+}
 
+// ── Drawing ───────────────────────────────────────────────────
+static void DrawTabBar(HDC dc,int width){
+    SetBkMode(dc,TRANSPARENT);
+    HFONT of=(HFONT)SelectObject(dc,g_font);
+    int tw=CalcTabWidth();
+
+    for(int i=0;i<(int)g_tabs.size();i++){
+        int x=TabLeft(i);
+        bool act=(i==g_activeTab),hov=(i==g_hoverTab&&!act);
+        RECT r={x,0,x+tw,TAB_H};
+        HBRUSH b=CreateSolidBrush(act?COL_TAB_ACT:hov?COL_TAB_HOV:COL_TAB_NRM);
+        FillRect(dc,&r,b);DeleteObject(b);
+
+        // Active tab: blue top bar
+        if(act){
+            HPEN p=CreatePen(PS_SOLID,2,RGB(0,122,255));
+            HPEN op=(HPEN)SelectObject(dc,p);
+            MoveToEx(dc,x+3,1,nullptr);LineTo(dc,x+tw-3,1);
+            SelectObject(dc,op);DeleteObject(p);
+        } else if(i+1<(int)g_tabs.size()&&i+1!=g_activeTab){
+            HPEN p=CreatePen(PS_SOLID,1,COL_BORDER);
+            HPEN op=(HPEN)SelectObject(dc,p);
+            MoveToEx(dc,x+tw-1,8,nullptr);LineTo(dc,x+tw-1,TAB_H-8);
+            SelectObject(dc,op);DeleteObject(p);
+        }
+
+        // Close (×) button
+        int cx=x+tw-TAB_CLS_W-6,cy=(TAB_H-TAB_CLS_W)/2;
+        RECT cr={cx,cy,cx+TAB_CLS_W,cy+TAB_CLS_W};
+        SetTextColor(dc,COL_SUBTEXT);
+        DrawText(dc,L"\u00D7",1,&cr,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+
+        // Tab title
+        RECT tr={x+10,0,cx-4,TAB_H};
+        SetTextColor(dc,act?COL_TEXT:COL_SUBTEXT);
+        DrawText(dc,g_tabs[i].title.c_str(),-1,&tr,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+    }
+
+    // "+" New tab button
+    int nx=(int)g_tabs.size()*tw+6;
+    if(nx+26<width){
+        RECT nr={nx,7,nx+22,TAB_H-7};
+        HBRUSH nb=CreateSolidBrush(COL_TAB_NRM);
+        HPEN np=CreatePen(PS_SOLID,1,COL_BORDER);
+        HPEN op=(HPEN)SelectObject(dc,np);HBRUSH ob=(HBRUSH)SelectObject(dc,nb);
+        RoundRect(dc,nr.left,nr.top,nr.right,nr.bottom,6,6);
+        SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(np);DeleteObject(nb);
+        SetTextColor(dc,COL_TEXT);
+        DrawText(dc,L"+",1,&nr,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    }
+    SelectObject(dc,of);
+}
+
+static void DrawSidebar(HDC dc,int clientH){
+    RECT sr={0,CHROME_H,SIDEBAR_W,clientH};
+    FillRect(dc,&sr,g_brSidebar);
+
+    HPEN p=CreatePen(PS_SOLID,1,COL_BORDER);HPEN op=(HPEN)SelectObject(dc,p);
+    MoveToEx(dc,SIDEBAR_W-1,CHROME_H,nullptr);LineTo(dc,SIDEBAR_W-1,clientH);
+    SelectObject(dc,op);DeleteObject(p);
+
+    SetBkMode(dc,TRANSPARENT);
+    HFONT of=(HFONT)SelectObject(dc,g_boldFont);
+    RECT hr={12,CHROME_H+12,SIDEBAR_W-12,CHROME_H+36};
+    SetTextColor(dc,COL_TEXT);
+    DrawText(dc,L"Bookmarks",-1,&hr,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+    SelectObject(dc,g_font);
+
+    int y=CHROME_H+44;
+    for(auto&bm:g_bookmarks){
+        if(y+30>clientH)break;
+        RECT ir={8,y,SIDEBAR_W-8,y+26};
+        HBRUSH ib=CreateSolidBrush(RGB(255,255,255));
+        HPEN   ip=CreatePen(PS_SOLID,1,COL_BORDER);
+        HPEN   iop=(HPEN)SelectObject(dc,ip);
+        HBRUSH iob=(HBRUSH)SelectObject(dc,ib);
+        RoundRect(dc,ir.left,ir.top,ir.right,ir.bottom,7,7);
+        SelectObject(dc,iop);SelectObject(dc,iob);DeleteObject(ip);DeleteObject(ib);
+
+        RECT ic={ir.left+6,y,ir.left+22,y+26};
+        SetTextColor(dc,COL_SUBTEXT);
+        DrawText(dc,L"\u25C8",1,&ic,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        RECT tc={ir.left+24,y,ir.right-6,y+26};
+        SetTextColor(dc,COL_TEXT);
+        DrawText(dc,bm.title.c_str(),-1,&tc,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+        y+=30;
+    }
+    SelectObject(dc,of);
+}
+
+// ── COM Callbacks ─────────────────────────────────────────────
+class NavCompleted:public ICoreWebView2NavigationCompletedEventHandler{
+    int m_id;ULONG m_ref=1;
+public:
+    NavCompleted(int id):m_id(id){}
+    ULONG   STDMETHODCALLTYPE AddRef()  override{return ++m_ref;}
+    ULONG   STDMETHODCALLTYPE Release() override{return --m_ref?m_ref:(delete this,0u);}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r,void**p)override{
+        if(IsEqualIID(r,IID_IUnknown)||IsEqualIID(r,IID_ICoreWebView2NavigationCompletedEventHandler))
+        {*p=this;AddRef();return S_OK;}*p=nullptr;return E_NOINTERFACE;}
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*sender,ICoreWebView2NavigationCompletedEventArgs*)override{
+        LPWSTR uri=nullptr;
+        if(SUCCEEDED(sender->get_Source(&uri))&&uri){
+            std::wstring src(uri);CoTaskMemFree(uri);
+            Tab*t=FindTab(m_id);
+            if(t&&src!=L"about:blank"&&src.rfind(L"data:",0)!=0){
+                t->url=src;
+                int idx=TabIdx(m_id);
+                if(idx==g_activeTab){SetWindowText(g_addrBar,src.c_str());UpdateToolbarButtons();}
+            }
+        }
+        return S_OK;}
+};
+
+class TitleChanged:public ICoreWebView2DocumentTitleChangedEventHandler{
+    int m_id;ULONG m_ref=1;
+public:
+    TitleChanged(int id):m_id(id){}
+    ULONG   STDMETHODCALLTYPE AddRef()  override{return ++m_ref;}
+    ULONG   STDMETHODCALLTYPE Release() override{return --m_ref?m_ref:(delete this,0u);}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r,void**p)override{
+        if(IsEqualIID(r,IID_IUnknown)||IsEqualIID(r,IID_ICoreWebView2DocumentTitleChangedEventHandler))
+        {*p=this;AddRef();return S_OK;}*p=nullptr;return E_NOINTERFACE;}
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*sender,IUnknown*)override{
+        LPWSTR t=nullptr;
+        if(SUCCEEDED(sender->get_DocumentTitle(&t))&&t){
+            Tab*tab=FindTab(m_id);
+            if(tab){
+                tab->title=t;
+                int idx=TabIdx(m_id);
+                if(idx==g_activeTab)SetWindowText(g_hwnd,(tab->title+L" \u2013 Safari").c_str());
+                RECT r={0,0,32767,TAB_H};InvalidateRect(g_hwnd,&r,FALSE);
+            }
+            CoTaskMemFree(t);
+        }
+        return S_OK;}
+};
+
+class CtrlCreated:public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler{
+    int m_id;std::wstring m_url;ULONG m_ref=1;
+public:
+    CtrlCreated(int id,std::wstring url):m_id(id),m_url(url){}
+    ULONG   STDMETHODCALLTYPE AddRef()  override{return ++m_ref;}
+    ULONG   STDMETHODCALLTYPE Release() override{return --m_ref?m_ref:(delete this,0u);}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r,void**p)override{
+        if(IsEqualIID(r,IID_IUnknown)||IsEqualIID(r,IID_ICoreWebView2CreateCoreWebView2ControllerCompletedHandler))
+        {*p=this;AddRef();return S_OK;}*p=nullptr;return E_NOINTERFACE;}
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr,ICoreWebView2Controller*ctrl)override{
+        Tab*tab=FindTab(m_id);
+        if(!tab){if(SUCCEEDED(hr)&&ctrl){ctrl->Close();ctrl->Release();}return S_OK;}
+        if(FAILED(hr)){MessageBox(g_hwnd,L"WebView2 controller failed.",L"Safari",MB_OK|MB_ICONERROR);return hr;}
+        tab->controller=ctrl;ctrl->AddRef();
+        ctrl->get_CoreWebView2(&tab->webview);
+        ICoreWebView2Settings*s=nullptr;
+        if(SUCCEEDED(tab->webview->get_Settings(&s))&&s){
+            s->put_IsStatusBarEnabled(FALSE);
+            s->put_AreDefaultContextMenusEnabled(TRUE);
+            s->Release();
+        }
         EventRegistrationToken tok;
-        t->wv->add_SourceChanged(new SrcCb([t](ICoreWebView2* s, ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
-            LPWSTR u = nullptr;
-            if (SUCCEEDED(s->get_Source(&u)) && u) { t->url = u; CoTaskMemFree(u); }
-            Redraw(); return S_OK;
-        }), &tok);
-        t->wv->add_DocumentTitleChanged(new TitleCb([t](ICoreWebView2* s, IUnknown*) -> HRESULT {
-            LPWSTR u = nullptr;
-            if (SUCCEEDED(s->get_DocumentTitle(&u)) && u) { t->title = u; CoTaskMemFree(u); }
-            if (Cur() == t) UpdateTitle();
-            Redraw(); return S_OK;
-        }), &tok);
-        t->wv->add_NavigationStarting(new NavStartCb([t](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs*) -> HRESULT {
-            t->loading = true; Redraw(); return S_OK;
-        }), &tok);
-        t->wv->add_NavigationCompleted(new NavDoneCb([t](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
-            t->loading = false; Redraw(); return S_OK;
-        }), &tok);
-        t->wv->add_NewWindowRequested(new NewWinCb([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
-            LPWSTR u = nullptr;
-            a->put_Handled(TRUE);
-            if (SUCCEEDED(a->get_Uri(&u)) && u) {
-                PostMessage(g_hwnd, WM_APP + 2, 0, (LPARAM)new std::wstring(u));
-                CoTaskMemFree(u);
-            }
-            return S_OK;
-        }), &tok);
-        c->add_AcceleratorKeyPressed(new AccCb([](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* a) -> HRESULT {
-            COREWEBVIEW2_KEY_EVENT_KIND k; UINT vk = 0;
-            a->get_KeyEventKind(&k); a->get_VirtualKey(&vk);
-            if ((k == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN || k == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) &&
-                (GetKeyState(VK_CONTROL) & 0x8000) && (vk == 'T' || vk == 'W' || vk == 'L' || vk == 'R')) {
-                PostMessage(g_hwnd, WM_APP + 1, vk, 0);
-                a->put_Handled(TRUE);
-            }
-            return S_OK;
-        }), &tok);
-
-        t->wv->Navigate(t->url.c_str());
-        return S_OK;
-    }));
-}
-
-static void SwitchTab(int i) {
-    if (i < 0 || i >= (int)g_tabs.size() || i == g_cur) return;
-    if (Tab* c = Cur()) if (c->ctrl) c->ctrl->put_IsVisible(FALSE);
-    g_cur = i;
-    Tab* n = Cur();
-    if (n->ctrl) n->ctrl->put_IsVisible(TRUE);
-    EndEdit(); UpdateBounds(); UpdateTitle(); FocusPage(); Redraw();
-}
-static void CloseTab(int i) {
-    if (i < 0 || i >= (int)g_tabs.size()) return;
-    Tab* t = g_tabs[i];
-    g_tabs.erase(g_tabs.begin() + i);
-    if (t->ctrl) {
-        t->ctrl->Close();
-        if (t->wv) t->wv->Release();
-        t->ctrl->Release();
-        delete t;
-    } else t->dead = true;
-    if (g_tabs.empty()) { g_cur = -1; DestroyWindow(g_hwnd); return; }
-    if (i < g_cur) g_cur--;
-    else if (g_cur >= (int)g_tabs.size()) g_cur = (int)g_tabs.size() - 1;
-    Tab* n = Cur();
-    if (n->ctrl) n->ctrl->put_IsVisible(TRUE);
-    EndEdit(); UpdateBounds(); UpdateTitle(); FocusPage(); Redraw();
-}
-
-// ---------- Drawing ----------
-static void RRect(GraphicsPath& p, float x, float y, float w, float h, float r) {
-    float d = r * 2;
-    p.AddArc(x, y, d, d, 180.f, 90.f);
-    p.AddArc(x + w - d, y, d, d, 270.f, 90.f);
-    p.AddArc(x + w - d, y + h - d, d, d, 0.f, 90.f);
-    p.AddArc(x, y + h - d, d, d, 90.f, 90.f);
-    p.CloseFigure();
-}
-static void RoundPen(Pen& p) { p.SetLineCap(LineCapRound, LineCapRound, DashCapRound); p.SetLineJoin(LineJoinRound); }
-
-static void DrawChrome(Graphics& g, int w) {
-    g.SetSmoothingMode(SmoothingModeAntiAlias);
-    g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
-    g.SetPixelOffsetMode(PixelOffsetModeHalf);
-
-    int tb = S(52), ch = ChromeH();
-    bool multi = g_tabs.size() > 1;
-    Color tbC = g_active ? Color(238, 236, 238) : Color(246, 245, 246);
-    Color ic  = g_active ? Color(96, 96, 102)   : Color(172, 172, 178);
-    Color dis = g_active ? Color(190, 190, 196) : Color(208, 208, 212);
-    { SolidBrush b(tbC); g.FillRectangle(&b, 0, 0, w, tb); }
-    if (multi) { SolidBrush b(g_active ? Color(222, 220, 222) : Color(236, 235, 236)); g.FillRectangle(&b, 0, tb, w, ch - tb); }
-    { Pen ln(Color(198, 196, 198), 1.f);
-      g.DrawLine(&ln, 0.f, (float)ch - 0.5f, (float)w, (float)ch - 0.5f);
-      if (multi) g.DrawLine(&ln, 0.f, (float)tb - 0.5f, (float)w, (float)tb - 0.5f); }
-
-    auto hover = [&](int id) {
-        if (g_hover.id != id) return;
-        POINT c = BtnPos(id, w);
-        GraphicsPath p; RRect(p, c.x - F(15), c.y - F(13), F(30), F(26), F(6));
-        SolidBrush hb(Color(20, 0, 0, 0)); g.FillPath(&hb, &p);
-    };
-
-    // traffic lights
-    {
-        struct TL { int id; Color f, e, glyph; };
-        TL tl[3] = {
-            {H_CLOSE, Color(255, 95, 87),  Color(224, 68, 62),  Color(110, 15, 10)},
-            {H_MIN,   Color(254, 188, 46), Color(222, 161, 35), Color(110, 70, 0)},
-            {H_MAX,   Color(40, 200, 64),  Color(27, 172, 46),  Color(10, 80, 15)}};
-        bool grp = g_hover.id >= H_CLOSE && g_hover.id <= H_MAX;
-        for (auto& t : tl) {
-            POINT c = BtnPos(t.id, w); float r = F(6);
-            SolidBrush fb(g_active ? t.f : Color(206, 204, 206));
-            Pen ep(g_active ? t.e : Color(190, 188, 190), 1.f);
-            g.FillEllipse(&fb, c.x - r, c.y - r, r * 2, r * 2);
-            g.DrawEllipse(&ep, c.x - r, c.y - r, r * 2, r * 2);
-            if (grp && g_active) {
-                Pen gp(t.glyph, F(1.4f)); RoundPen(gp); float k = F(3.f);
-                if (t.id == H_CLOSE) { g.DrawLine(&gp, c.x - k, c.y - k, c.x + k, c.y + k); g.DrawLine(&gp, c.x - k, c.y + k, c.x + k, c.y - k); }
-                else if (t.id == H_MIN) g.DrawLine(&gp, c.x - F(3.5f), (float)c.y, c.x + F(3.5f), (float)c.y);
-                else {
-                    SolidBrush gb(t.glyph);
-                    PointF a[3] = {{c.x - F(3.2f), c.y + F(3.2f)}, {c.x - F(3.2f), c.y - F(1.f)}, {c.x + F(1.f), c.y + F(3.2f)}};
-                    PointF b[3] = {{c.x + F(3.2f), c.y - F(3.2f)}, {c.x + F(3.2f), c.y + F(1.f)}, {c.x - F(1.f), c.y - F(3.2f)}};
-                    g.FillPolygon(&gb, a, 3); g.FillPolygon(&gb, b, 3);
-                }
-            }
+        tab->webview->add_NavigationCompleted(new NavCompleted(m_id),&tok);
+        tab->webview->add_DocumentTitleChanged(new TitleChanged(m_id),&tok);
+        int idx=TabIdx(m_id);
+        if(idx==g_activeTab){
+            UpdateBounds();
+            if(m_url==L"safari://newtab"||m_url.empty())LoadHomepage(tab->webview);
+            else tab->webview->Navigate(m_url.c_str());
+        }else{
+            ctrl->put_IsVisible(FALSE);
         }
+        return S_OK;}
+};
+
+class EnvCreated:public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler{
+    HWND m_hwnd;ULONG m_ref=1;
+public:
+    EnvCreated(HWND h):m_hwnd(h){}
+    ULONG   STDMETHODCALLTYPE AddRef()  override{return ++m_ref;}
+    ULONG   STDMETHODCALLTYPE Release() override{return --m_ref?m_ref:(delete this,0u);}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r,void**p)override{
+        if(IsEqualIID(r,IID_IUnknown)||IsEqualIID(r,IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler))
+        {*p=this;AddRef();return S_OK;}*p=nullptr;return E_NOINTERFACE;}
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr,ICoreWebView2Environment*env)override{
+        if(FAILED(hr)){
+            MessageBox(m_hwnd,L"WebView2 Runtime not found.\nGet it at: https://developer.microsoft.com/microsoft-edge/webview2/",L"Safari",MB_OK|MB_ICONERROR);
+            return hr;}
+        g_env=env;g_env->AddRef();
+        CreateNewTab();
+        return S_OK;}
+};
+
+// ── Tab operations ────────────────────────────────────────────
+static void SwitchToTab(int idx){
+    if(idx<0||idx>=(int)g_tabs.size()||idx==g_activeTab)return;
+    if(g_activeTab>=0&&g_activeTab<(int)g_tabs.size())
+        if(g_tabs[g_activeTab].controller)g_tabs[g_activeTab].controller->put_IsVisible(FALSE);
+    g_activeTab=idx;
+    if(g_tabs[idx].controller){
+        UpdateBounds();
+        SetWindowText(g_addrBar,g_tabs[idx].url.c_str());
+        SetWindowText(g_hwnd,(g_tabs[idx].title+L" \u2013 Safari").c_str());
+        UpdateToolbarButtons();
     }
-
-    Tab* ct = Cur();
-    BOOL cb = FALSE, cf = FALSE;
-    if (ct && ct->wv) { ct->wv->get_CanGoBack(&cb); ct->wv->get_CanGoForward(&cf); }
-
-    // sidebar
-    { hover(H_SIDEBAR); POINT c = BtnPos(H_SIDEBAR, w); Pen p(ic, F(1.5f));
-      GraphicsPath rp; RRect(rp, c.x - F(9), c.y - F(7), F(18), F(14), F(3)); g.DrawPath(&p, &rp);
-      g.DrawLine(&p, c.x - F(3), c.y - F(7), c.x - F(3), c.y + F(7)); }
-    // back / forward
-    { hover(H_BACK); POINT c = BtnPos(H_BACK, w); Pen p(cb ? ic : dis, F(2.f)); RoundPen(p);
-      PointF pts[3] = {{c.x + F(3.5f), c.y - F(7)}, {c.x - F(3.5f), (float)c.y}, {c.x + F(3.5f), c.y + F(7)}};
-      g.DrawLines(&p, pts, 3); }
-    { hover(H_FWD); POINT c = BtnPos(H_FWD, w); Pen p(cf ? ic : dis, F(2.f)); RoundPen(p);
-      PointF pts[3] = {{c.x - F(3.5f), c.y - F(7)}, {c.x + F(3.5f), (float)c.y}, {c.x - F(3.5f), c.y + F(7)}};
-      g.DrawLines(&p, pts, 3); }
-    // share
-    { hover(H_SHARE); POINT c = BtnPos(H_SHARE, w); Pen p(ic, F(1.5f)); RoundPen(p);
-      g.DrawLine(&p, (float)c.x, c.y - F(8.5f), (float)c.x, c.y + F(2.5f));
-      PointF ar[3] = {{c.x - F(3.5f), c.y - F(5.f)}, {(float)c.x, c.y - F(8.8f)}, {c.x + F(3.5f), c.y - F(5.f)}};
-      g.DrawLines(&p, ar, 3);
-      PointF bx[6] = {{c.x - F(3.5f), c.y - F(2.f)}, {c.x - F(6.f), c.y - F(2.f)}, {c.x - F(6.f), c.y + F(7.f)},
-                      {c.x + F(6.f), c.y + F(7.f)}, {c.x + F(6.f), c.y - F(2.f)}, {c.x + F(3.5f), c.y - F(2.f)}};
-      g.DrawLines(&p, bx, 6); }
-    // new tab
-    { hover(H_NEWTAB); POINT c = BtnPos(H_NEWTAB, w); Pen p(ic, F(1.6f)); RoundPen(p);
-      g.DrawLine(&p, c.x - F(6), (float)c.y, c.x + F(6), (float)c.y);
-      g.DrawLine(&p, (float)c.x, c.y - F(6), (float)c.x, c.y + F(6)); }
-    // tab overview
-    { hover(H_OVERVIEW); POINT c = BtnPos(H_OVERVIEW, w); Pen p(ic, F(1.4f));
-      GraphicsPath b1, b2; RRect(b1, c.x - F(3), c.y - F(8), F(11), F(11), F(2.f)); RRect(b2, c.x - F(8), c.y - F(3), F(11), F(11), F(2.f));
-      g.DrawPath(&p, &b1); SolidBrush fb(tbC); g.FillPath(&fb, &b2); g.DrawPath(&p, &b2); }
-
-    // address pill
-    {
-        RECT pr = PillRect(w);
-        float px = (float)pr.left, py = (float)pr.top, pw = (float)(pr.right - pr.left), ph = (float)(pr.bottom - pr.top);
-        float cy = (float)S(26);
-        bool hv = (g_hover.id == H_PILL || g_hover.id == H_RELOAD);
-        Color pc = g_editing ? Color(255, 255, 255) : !g_active ? Color(234, 233, 234) : hv ? Color(212, 210, 212) : Color(222, 220, 222);
-        GraphicsPath pp; RRect(pp, px, py, pw, ph, F(7));
-        SolidBrush pb(pc); g.FillPath(&pb, &pp);
-        if (g_editing) { Pen ring(Color(170, 40, 140, 255), F(3.f)); g.DrawPath(&ring, &pp); }
-        else {
-            FontFamily ff(L"Segoe UI");
-            Font fAddr(&ff, F(13.5f), FontStyleRegular, UnitPixel);
-            std::wstring url = ct ? ct->url : L"";
-            std::wstring txt = DisplayText(url);
-            bool blank = txt.empty();
-            if (blank) txt = L"Search or enter website name";
-            bool secure = url.rfind(L"https://", 0) == 0;
-            Color tc = blank ? Color(128, 128, 134) : Color(48, 48, 54);
-            RectF m; g.MeasureString(txt.c_str(), -1, &fAddr, PointF(0.f, 0.f), &m);
-            float maxW = pw - F(80), textW = std::min(m.Width, maxW);
-            float lockW = (secure && !blank) ? F(15) : 0.f;
-            float sx = px + (pw - (lockW + textW)) / 2;
-            if (lockW > 0) {
-                SolidBrush lb(tc); GraphicsPath bp; RRect(bp, sx, cy - F(1.5f), F(9), F(7), F(1.5f)); g.FillPath(&lb, &bp);
-                Pen lp(tc, F(1.3f)); g.DrawArc(&lp, sx + F(1.5f), cy - F(6.5f), F(6), F(9), 180.f, 180.f);
-            }
-            StringFormat sf; sf.SetAlignment(StringAlignmentNear); sf.SetLineAlignment(StringAlignmentCenter);
-            sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
-            SolidBrush tbr(tc);
-            g.DrawString(txt.c_str(), -1, &fAddr, RectF(sx + lockW, py, textW + F(6), ph), &sf, &tbr);
-
-            // reload / stop
-            POINT rc = {pr.right - S(18), S(26)};
-            Pen rp(ic, F(1.5f)); RoundPen(rp);
-            if (ct && ct->loading) {
-                float k = F(4.f);
-                g.DrawLine(&rp, rc.x - k, rc.y - k, rc.x + k, rc.y + k);
-                g.DrawLine(&rp, rc.x - k, rc.y + k, rc.x + k, rc.y - k);
-            } else {
-                float r = F(5.5f);
-                g.DrawArc(&rp, rc.x - r, rc.y - r, r * 2, r * 2, -50.f, 290.f);
-                float th = 240.f * 3.14159265f / 180.f;
-                PointF e(rc.x + r * cosf(th), rc.y + r * sinf(th));
-                PointF tg(-sinf(th), cosf(th)), nm(cosf(th), sinf(th));
-                PointF tri[3] = {{e.X + tg.X * F(3.8f), e.Y + tg.Y * F(3.8f)},
-                                 {e.X + nm.X * F(3.2f), e.Y + nm.Y * F(3.2f)},
-                                 {e.X - nm.X * F(3.2f), e.Y - nm.Y * F(3.2f)}};
-                SolidBrush ab(ic); g.FillPolygon(&ab, tri, 3);
-            }
-        }
-    }
-
-    // tab bar
-    if (multi) {
-        FontFamily ff(L"Segoe UI");
-        Font fTab(&ff, F(12.5f), FontStyleRegular, UnitPixel);
-        StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
-        sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
-        int n = (int)g_tabs.size(), tw = w / n;
-        for (int i = 0; i < n; i++) {
-            int x0 = i * tw, x1 = (i == n - 1) ? w : x0 + tw;
-            bool sel = (i == g_cur);
-            if (sel) { SolidBrush sb(g_active ? Color(246, 245, 246) : Color(250, 249, 250)); g.FillRectangle(&sb, x0, tb, x1 - x0, ch - tb - 1); }
-            else if (i > 0 && i - 1 != g_cur) { Pen sp(Color(196, 194, 196), 1.f); g.DrawLine(&sp, (float)x0 + 0.5f, (float)tb + F(7), (float)x0 + 0.5f, (float)ch - F(7)); }
-            std::wstring title = g_tabs[i]->title.empty() ? g_tabs[i]->url : g_tabs[i]->title;
-            SolidBrush tbr(sel ? Color(40, 40, 46) : Color(112, 112, 118));
-            g.DrawString(title.c_str(), -1, &fTab, RectF((float)x0 + F(28), (float)tb, (float)(x1 - x0) - F(56), (float)S(30)), &sf, &tbr);
-            if (g_hover.idx == i && (g_hover.id == H_TAB || g_hover.id == H_TABCLOSE)) {
-                float cx = (float)x0 + F(16), cyy = (float)tb + F(15);
-                if (g_hover.id == H_TABCLOSE) { SolidBrush hb(Color(30, 0, 0, 0)); g.FillEllipse(&hb, cx - F(8), cyy - F(8), F(16), F(16)); }
-                Pen xp(Color(90, 90, 96), F(1.4f)); RoundPen(xp); float k = F(3.2f);
-                g.DrawLine(&xp, cx - k, cyy - k, cx + k, cyy + k);
-                g.DrawLine(&xp, cx - k, cyy + k, cx + k, cyy - k);
-            }
-        }
-    }
+    InvalidateRect(g_hwnd,nullptr,FALSE);
 }
 
-// ---------- Window procedure ----------
-static void RunShortcut(UINT vk) {
-    switch (vk) {
-    case 'T': if (g_env) { CreateTab(L"about:blank"); BeginEdit(true); } break;
-    case 'W': CloseTab(g_cur); break;
-    case 'L': BeginEdit(false); break;
-    case 'R': if (Cur() && Cur()->wv) Cur()->wv->Reload(); break;
+static void CloseTab(int idx){
+    if(idx<0||idx>=(int)g_tabs.size())return;
+    if(g_tabs[idx].webview)g_tabs[idx].webview->Release();
+    if(g_tabs[idx].controller){g_tabs[idx].controller->Close();g_tabs[idx].controller->Release();}
+    g_tabs.erase(g_tabs.begin()+idx);
+    if(g_tabs.empty()){CreateNewTab();return;}
+    if(g_activeTab>idx)g_activeTab--;
+    else if(g_activeTab>=(int)g_tabs.size())g_activeTab=(int)g_tabs.size()-1;
+    if(g_activeTab>=0&&g_tabs[g_activeTab].controller){
+        UpdateBounds();
+        SetWindowText(g_addrBar,g_tabs[g_activeTab].url.c_str());
+        UpdateToolbarButtons();
     }
+    InvalidateRect(g_hwnd,nullptr,FALSE);
 }
 
-LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-    case WM_CREATE: {
-        g_hwnd = hwnd;
-        g_white = CreateSolidBrush(RGB(255, 255, 255));
-        g_edit = CreateWindowEx(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, hwnd, (HMENU)1, nullptr, nullptr);
-        g_editFont = CreateFont(-S(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-        SendMessage(g_edit, WM_SETFONT, (WPARAM)g_editFont, TRUE);
-        CreateCoreWebView2EnvironmentWithOptions(nullptr, nullptr, nullptr,
-            new EnvCb([](HRESULT hr, ICoreWebView2Environment* e) -> HRESULT {
-                if (FAILED(hr) || !e) { MessageBox(g_hwnd, L"WebView2 failed to start.\nIs the WebView2 Runtime installed?", L"Safari", MB_OK); return hr; }
-                g_env = e; g_env->AddRef();
-                CreateTab(L"https://www.apple.com");
-                return S_OK;
-            }));
-        return 0;
+static void CreateNewTab(std::wstring url){
+    if(g_activeTab>=0&&g_activeTab<(int)g_tabs.size())
+        if(g_tabs[g_activeTab].controller)g_tabs[g_activeTab].controller->put_IsVisible(FALSE);
+    Tab t;t.id=g_nextTabId++;
+    t.url=url.empty()?L"safari://newtab":url;
+    g_tabs.push_back(t);
+    g_activeTab=(int)g_tabs.size()-1;
+    SetWindowText(g_addrBar,t.url==L"safari://newtab"?L"safari://newtab":t.url.c_str());
+    SetWindowText(g_hwnd,L"New Tab \u2013 Safari");
+    if(g_env)g_env->CreateCoreWebView2Controller(g_hwnd,new CtrlCreated(t.id,t.url));
+    InvalidateRect(g_hwnd,nullptr,FALSE);
+}
+
+// ── Address bar subclass ─────────────────────────────────────
+LRESULT CALLBACK AddrProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    if(msg==WM_KEYDOWN&&wp==VK_RETURN){
+        wchar_t buf[2048]={};GetWindowText(hwnd,buf,2048);
+        NavigateTo(buf);return 0;
     }
-    case WM_NCCALCSIZE:
-        if (wp) {
-            NCCALCSIZE_PARAMS* p = (NCCALCSIZE_PARAMS*)lp;
-            if (IsZoomed(hwnd)) {
-                int fx = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-                int fy = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-                p->rgrc[0].left += fx; p->rgrc[0].right -= fx; p->rgrc[0].top += fy; p->rgrc[0].bottom -= fy;
-            }
+    if(msg==WM_SETFOCUS)PostMessage(hwnd,EM_SETSEL,0,-1);
+    return CallWindowProc(g_addrOrig,hwnd,msg,wp,lp);
+}
+
+// ── WndProc ───────────────────────────────────────────────────
+LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+    switch(msg){
+    case WM_CREATE:{
+        g_hwnd=hwnd;
+        EnableRoundedCorners(hwnd);
+        g_brChrome =CreateSolidBrush(COL_CHROME);
+        g_brAddr   =CreateSolidBrush(COL_ADDR_BG);
+        g_brSidebar=CreateSolidBrush(COL_SIDEBAR_BG);
+        g_font    =CreateFont(14,0,0,0,FW_NORMAL,  0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
+        g_boldFont=CreateFont(14,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
+        g_iconFont=CreateFont(16,0,0,0,FW_NORMAL,  0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI Symbol");
+
+        g_back      =CreateWindow(L"BUTTON",L"\u2039",WS_CHILD|WS_VISIBLE|BS_FLAT,8,  TAB_H+9,30,28,hwnd,(HMENU)ID_BACK,       nullptr,nullptr);
+        g_forward   =CreateWindow(L"BUTTON",L"\u203A",WS_CHILD|WS_VISIBLE|BS_FLAT,40, TAB_H+9,30,28,hwnd,(HMENU)ID_FORWARD,    nullptr,nullptr);
+        g_refresh   =CreateWindow(L"BUTTON",L"\u21BB",WS_CHILD|WS_VISIBLE|BS_FLAT,72, TAB_H+9,30,28,hwnd,(HMENU)ID_REFRESH,    nullptr,nullptr);
+        g_sidebarBtn=CreateWindow(L"BUTTON",L"\u2630",WS_CHILD|WS_VISIBLE|BS_FLAT,106,TAB_H+9,30,28,hwnd,(HMENU)ID_SIDEBAR_BTN,nullptr,nullptr);
+        g_addrBar   =CreateWindowEx(0,L"EDIT",L"safari://newtab",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL|ES_CENTER,140,TAB_H+11,600,24,hwnd,(HMENU)ID_ADDRESS,nullptr,nullptr);
+        g_shareBtn  =CreateWindow(L"BUTTON",L"\u2191",WS_CHILD|WS_VISIBLE|BS_FLAT,0,TAB_H+9,30,28,hwnd,(HMENU)ID_SHARE_BTN,nullptr,nullptr);
+
+        HWND btns[]={g_back,g_forward,g_refresh,g_sidebarBtn,g_shareBtn};
+        for(HWND h:btns)SendMessage(h,WM_SETFONT,(WPARAM)g_iconFont,TRUE);
+        SendMessage(g_addrBar,WM_SETFONT,(WPARAM)g_font,TRUE);
+
+        g_addrOrig=(WNDPROC)SetWindowLongPtr(g_addrBar,GWLP_WNDPROC,(LONG_PTR)AddrProc);
+        CreateCoreWebView2EnvironmentWithOptions(nullptr,nullptr,nullptr,new EnvCreated(hwnd));
+        return 0;}
+
+    case WM_SIZE:{
+        int w=LOWORD(lp);
+        int addrX=144,shareW=30,shareX=w-shareW-8;
+        int addrW=shareX-addrX-6;if(addrW<60)addrW=60;
+        SetWindowPos(g_addrBar, nullptr,addrX, TAB_H+11,addrW,24,SWP_NOZORDER);
+        SetWindowPos(g_shareBtn,nullptr,shareX,TAB_H+9, shareW,28,SWP_NOZORDER);
+        UpdateBounds();InvalidateRect(hwnd,nullptr,TRUE);
+        return 0;}
+
+    case WM_PAINT:{
+        PAINTSTRUCT ps;HDC dc=BeginPaint(hwnd,&ps);
+        RECT rc;GetClientRect(hwnd,&rc);
+        RECT chr={0,0,rc.right,CHROME_H};FillRect(dc,&chr,g_brChrome);
+        DrawTabBar(dc,rc.right);
+        HPEN sep=CreatePen(PS_SOLID,1,COL_BORDER);HPEN osep=(HPEN)SelectObject(dc,sep);
+        MoveToEx(dc,0,CHROME_H-1,nullptr);LineTo(dc,rc.right,CHROME_H-1);
+        SelectObject(dc,osep);DeleteObject(sep);
+        if(g_sidebarVisible)DrawSidebar(dc,rc.bottom);
+        EndPaint(hwnd,&ps);
+        return 0;}
+
+    case WM_ERASEBKGND:return 1;
+
+    case WM_LBUTTONDOWN:{
+        int x=(int)(short)LOWORD(lp),y=(int)(short)HIWORD(lp);
+        if(y<TAB_H){
+            if(IsNewTabHit(x,y)){CreateNewTab();return 0;}
+            int t=HitTestTab(x,y);
+            if(t>=0){if(IsCloseHit(x,y,t))CloseTab(t);else SwitchToTab(t);}
             return 0;
         }
-        break;
-    case WM_NCHITTEST: {
-        POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        RECT wr; GetWindowRect(hwnd, &wr);
-        if (!IsZoomed(hwnd)) {
-            int b = S(6);
-            bool L = pt.x < wr.left + b, R = pt.x >= wr.right - b, T = pt.y < wr.top + b, B = pt.y >= wr.bottom - b;
-            if (T && L) return HTTOPLEFT;     if (T && R) return HTTOPRIGHT;
-            if (B && L) return HTBOTTOMLEFT;  if (B && R) return HTBOTTOMRIGHT;
-            if (L) return HTLEFT; if (R) return HTRIGHT; if (T) return HTTOP; if (B) return HTBOTTOM;
+        if(g_sidebarVisible&&x<SIDEBAR_W&&y>=CHROME_H){
+            int i=(y-(CHROME_H+44))/30;
+            if(i>=0&&i<(int)g_bookmarks.size())NavigateTo(g_bookmarks[i].url);
+            return 0;
         }
-        ScreenToClient(hwnd, &pt);
-        Hit h = HitTest(pt.x, pt.y);
-        if (pt.y < S(52) && h.id == H_NONE) return HTCAPTION;
-        return HTCLIENT;
-    }
-    case WM_GETMINMAXINFO: {
-        MINMAXINFO* m = (MINMAXINFO*)lp;
-        m->ptMinTrackSize.x = S(640); m->ptMinTrackSize.y = S(360);
-        return 0;
-    }
-    case WM_SIZE:
-        UpdateBounds();
-        if (g_editing) PlaceEdit();
-        Redraw();
-        return 0;
-    case WM_ACTIVATE:
-        g_active = LOWORD(wp) != WA_INACTIVE;
-        Redraw();
-        break;
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_PAINT: {
-        PAINTSTRUCT ps; HDC hdc = BeginPaint(hwnd, &ps);
-        RECT rc; GetClientRect(hwnd, &rc);
-        int w = rc.right, ch = ChromeH();
-        if (w > 0 && ch > 0) {
-            HDC mem = CreateCompatibleDC(hdc);
-            HBITMAP bmp = CreateCompatibleBitmap(hdc, w, ch);
-            HGDIOBJ old = SelectObject(mem, bmp);
-            { Graphics g(mem); DrawChrome(g, w); }
-            BitBlt(hdc, 0, 0, w, ch, mem, 0, 0, SRCCOPY);
-            SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem);
-            RECT rest = {0, ch, w, rc.bottom};
-            FillRect(hdc, &rest, g_white);
-        }
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    case WM_CTLCOLOREDIT:
-        if ((HWND)lp == g_edit) {
-            SetTextColor((HDC)wp, RGB(30, 30, 34));
-            SetBkColor((HDC)wp, RGB(255, 255, 255));
-            return (LRESULT)g_white;
-        }
-        break;
-    case WM_COMMAND:
-        if (HIWORD(wp) == EN_KILLFOCUS && (HWND)lp == g_edit) EndEdit();
-        return 0;
-    case WM_MOUSEMOVE: {
-        Hit h = HitTest(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-        if (h != g_hover) { g_hover = h; Redraw(); }
-        TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, hwnd, 0};
-        TrackMouseEvent(&tme);
-        return 0;
-    }
+        return 0;}
+
+    case WM_MOUSEMOVE:{
+        int x=(int)(short)LOWORD(lp),y=(int)(short)HIWORD(lp);
+        int old=g_hoverTab;
+        g_hoverTab=(y<TAB_H)?HitTestTab(x,y):-1;
+        if(g_hoverTab!=old){RECT r={0,0,32767,TAB_H};InvalidateRect(hwnd,&r,FALSE);}
+        TRACKMOUSEEVENT tme={sizeof(tme),TME_LEAVE,hwnd,0};TrackMouseEvent(&tme);
+        return 0;}
+
     case WM_MOUSELEAVE:
-        g_hover = Hit(); Redraw();
+        g_hoverTab=-1;{RECT r={0,0,32767,TAB_H};InvalidateRect(hwnd,&r,FALSE);}
         return 0;
-    case WM_LBUTTONDOWN: {
-        Hit h = HitTest(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-        if (h.id != H_PILL) SetFocus(hwnd);
-        Tab* t = Cur();
-        switch (h.id) {
-        case H_CLOSE:   PostMessage(hwnd, WM_CLOSE, 0, 0); break;
-        case H_MIN:     ShowWindow(hwnd, SW_MINIMIZE); break;
-        case H_MAX:     ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE); break;
-        case H_BACK:    if (t && t->wv) t->wv->GoBack(); break;
-        case H_FWD:     if (t && t->wv) t->wv->GoForward(); break;
-        case H_NEWTAB:  RunShortcut('T'); break;
-        case H_PILL:    if (!g_editing) BeginEdit(false); break;
-        case H_RELOAD:  if (t && t->wv) { if (t->loading) t->wv->Stop(); else t->wv->Reload(); } break;
-        case H_TAB:     SwitchTab(h.idx); break;
-        case H_TABCLOSE: CloseTab(h.idx); break;
+
+    case WM_COMMAND:
+        switch(LOWORD(wp)){
+        case ID_BACK:
+            if(g_activeTab>=0&&g_tabs[g_activeTab].webview){
+                BOOL b=FALSE;g_tabs[g_activeTab].webview->get_CanGoBack(&b);
+                if(b)g_tabs[g_activeTab].webview->GoBack();else LoadHomepage();
+            }break;
+        case ID_FORWARD:
+            if(g_activeTab>=0&&g_tabs[g_activeTab].webview){
+                BOOL f=FALSE;g_tabs[g_activeTab].webview->get_CanGoForward(&f);
+                if(f)g_tabs[g_activeTab].webview->GoForward();
+            }break;
+        case ID_REFRESH:
+            if(g_activeTab>=0&&g_tabs[g_activeTab].webview)g_tabs[g_activeTab].webview->Reload();
+            break;
+        case ID_SIDEBAR_BTN:
+            g_sidebarVisible=!g_sidebarVisible;
+            UpdateBounds();InvalidateRect(hwnd,nullptr,TRUE);
+            break;
+        case ID_SHARE_BTN:{
+            HMENU m=CreatePopupMenu();
+            AppendMenu(m,MF_STRING,ID_SHARE_COPY,   L"Copy Link");
+            AppendMenu(m,MF_STRING,ID_SHARE_BROWSER,L"Open in Default Browser");
+            AppendMenu(m,MF_SEPARATOR,0,nullptr);
+            AppendMenu(m,MF_STRING,ID_BM_ADD,       L"Add Bookmark");
+            RECT r;GetWindowRect(g_shareBtn,&r);
+            TrackPopupMenu(m,TPM_LEFTALIGN|TPM_TOPALIGN,r.left,r.bottom,0,hwnd,nullptr);
+            DestroyMenu(m);break;}
+        case ID_SHARE_COPY:
+            if(g_activeTab>=0)CopyToClipboard(g_tabs[g_activeTab].url);
+            break;
+        case ID_SHARE_BROWSER:
+            if(g_activeTab>=0&&g_tabs[g_activeTab].url!=L"safari://newtab")
+                ShellExecute(nullptr,L"open",g_tabs[g_activeTab].url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+            break;
+        case ID_BM_ADD:
+            if(g_activeTab>=0&&g_tabs[g_activeTab].url!=L"safari://newtab"){
+                g_bookmarks.push_back({g_tabs[g_activeTab].url,g_tabs[g_activeTab].title});
+                if(g_sidebarVisible)InvalidateRect(hwnd,nullptr,FALSE);
+            }break;
         }
-        g_hover = HitTest(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
-        Redraw();
         return 0;
-    }
-    case WM_APP + 1: RunShortcut((UINT)wp); return 0;
-    case WM_APP + 2: {
-        std::wstring* s = (std::wstring*)lp;
-        if (s) { CreateTab(*s); delete s; }
-        return 0;
-    }
+
+    case WM_CTLCOLOREDIT:
+        if((HWND)lp==g_addrBar){SetBkColor((HDC)wp,COL_ADDR_BG);SetTextColor((HDC)wp,COL_TEXT);return(LRESULT)g_brAddr;}
+        return(LRESULT)g_brChrome;
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLORSTATIC:
+        SetBkColor((HDC)wp,COL_CHROME);return(LRESULT)g_brChrome;
+
     case WM_DESTROY:
-        for (Tab* t : g_tabs) if (t->ctrl) { t->ctrl->Close(); if (t->wv) t->wv->Release(); t->ctrl->Release(); }
-        g_tabs.clear();
-        if (g_env) g_env->Release();
-        DeleteObject(g_white); DeleteObject(g_editFont);
-        PostQuitMessage(0);
-        return 0;
+        for(auto&t:g_tabs){
+            if(t.webview)t.webview->Release();
+            if(t.controller){t.controller->Close();t.controller->Release();}
+        }
+        if(g_env)g_env->Release();
+        DeleteObject(g_brChrome);DeleteObject(g_brAddr);DeleteObject(g_brSidebar);
+        DeleteObject(g_font);DeleteObject(g_boldFont);DeleteObject(g_iconFont);
+        PostQuitMessage(0);return 0;
     }
-    return DefWindowProc(hwnd, msg, wp, lp);
+    return DefWindowProc(hwnd,msg,wp,lp);
 }
 
-int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
-    SetProcessDPIAware();
-    HDC dc = GetDC(nullptr); g_dpi = GetDeviceCaps(dc, LOGPIXELSX); ReleaseDC(nullptr, dc);
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    GdiplusStartupInput gsi; ULONG_PTR gtok = 0;
-    GdiplusStartup(&gtok, &gsi, nullptr);
-
-    WNDCLASSEX wc = {sizeof(wc)};
-    wc.lpfnWndProc   = WndProc;
-    wc.hInstance     = hInst;
-    wc.hCursor       = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = nullptr;
-    wc.lpszClassName = L"SafariBrowser";
-    wc.hIcon         = LoadIcon(nullptr, IDI_APPLICATION);
+// ── WinMain ───────────────────────────────────────────────────
+int WINAPI WinMain(HINSTANCE hInst,HINSTANCE,LPSTR,int nShow){
+    CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    InitCommonControls();
+    WNDCLASSEX wc={sizeof(wc)};
+    wc.lpfnWndProc=WndProc;wc.hInstance=hInst;
+    wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
+    wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
+    wc.lpszClassName=L"SafariBrowser";
+    wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);
     RegisterClassEx(&wc);
-
-    HWND hwnd = CreateWindowEx(0, L"SafariBrowser", L"Safari",
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, S(1280), S(820),
-        nullptr, nullptr, hInst, nullptr);
-    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    ShowWindow(hwnd, nShow);
-    UpdateWindow(hwnd);
-
+    HWND hwnd=CreateWindowEx(0,L"SafariBrowser",L"Safari",
+        WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1280,820,
+        nullptr,nullptr,hInst,nullptr);
+    ShowWindow(hwnd,nShow);UpdateWindow(hwnd);
     MSG msg;
-    while (GetMessage(&msg, nullptr, 0, 0)) {
-        if (msg.message == WM_KEYDOWN) {
-            if (msg.hwnd == g_edit && g_editing) {
-                if (msg.wParam == VK_RETURN) {
-                    wchar_t buf[2048] = {};
-                    GetWindowText(g_edit, buf, 2048);
-                    EndEdit(); NavigateTo(buf); FocusPage();
-                    continue;
-                }
-                if (msg.wParam == VK_ESCAPE) { EndEdit(); FocusPage(); continue; }
-            }
-            if ((GetKeyState(VK_CONTROL) & 0x8000) &&
-                (msg.wParam == 'T' || msg.wParam == 'W' || msg.wParam == 'L' || msg.wParam == 'R')) {
-                PostMessage(g_hwnd, WM_APP + 1, msg.wParam, 0);
-                continue;
-            }
+    while(GetMessage(&msg,nullptr,0,0)){
+        // Keyboard shortcuts
+        if(msg.message==WM_KEYDOWN&&(GetKeyState(VK_CONTROL)&0x8000)){
+            if(msg.wParam==L't'||msg.wParam==L'T'){CreateNewTab();continue;}
+            if(msg.wParam==L'w'||msg.wParam==L'W'){if(g_activeTab>=0)CloseTab(g_activeTab);continue;}
+            if(msg.wParam==L'l'||msg.wParam==L'L'){SetFocus(g_addrBar);SendMessage(g_addrBar,EM_SETSEL,0,-1);continue;}
+            if(msg.wParam==L'r'||msg.wParam==L'R'){if(g_activeTab>=0&&g_tabs[g_activeTab].webview)g_tabs[g_activeTab].webview->Reload();continue;}
         }
-        TranslateMessage(&msg);
-        DispatchMessage(&msg);
+        TranslateMessage(&msg);DispatchMessage(&msg);
     }
-    GdiplusShutdown(gtok);
     CoUninitialize();
-    return (int)msg.wParam;
+    return(int)msg.wParam;
 }
