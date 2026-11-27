@@ -1,0 +1,6 @@
+LIBRARY WebView2Loader
+EXPORTS
+    CreateCoreWebView2EnvironmentWithOptions
+    CreateCoreWebView2Environment
+    GetAvailableCoreWebView2BrowserVersionString
+    CompareBrowserVersions
