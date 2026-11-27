@@ -2,14 +2,20 @@ $env:PATH += ";C:\Qt\Tools\mingw1510_64\bin"
 
 g++ src/main.cpp -o SafariBrowser.exe `
     -I include `
-    lib\WebView2Loader.dll `
-    -lgdiplus -lgdi32 -lole32 -luuid `
-    -mwindows -std=c++17 -O2 `
-    -static-libgcc -static-libstdc++
+    -L lib `
+    -lWebView2Loader `
+    -lcomctl32 `
+    -lole32 `
+    -luuid `
+    -ldwmapi `
+    -lshell32 `
+    -mwindows `
+    -std=c++17 `
+    -O2
 
 if ($LASTEXITCODE -eq 0) {
     Copy-Item lib\WebView2Loader.dll . -Force
-    Write-Host "Build successful! Run .\SafariBrowser.exe"
+    Write-Host "Build successful!"
 } else {
     Write-Host "Build failed."
 }
