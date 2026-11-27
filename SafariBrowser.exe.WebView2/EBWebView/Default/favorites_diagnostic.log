@@ -1,0 +1,29 @@
+2026-11-27 15:19:01.104: [INFO] CurrentProfilePath: C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default
+2026-11-27 15:19:01.104: [INFO] Profiles total count: 1
+2026-11-27 15:19:01.104: [INFO] Profile: name=Profile 1 path=C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default lastActive=null
+2026-11-27 15:19:01.104: [INFO] LastUsedProfileDir: C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default
+2026-11-27 15:19:01.104: [INFO] OnDoneLoading sync enabled: 0
+2026-11-27 15:19:01.104: [INFO] BookmarkModelLoaded, ids_reassigned: 0
+2026-11-27 15:19:01.104: [INFO] BookmarksLoadDropped droppedNodes=0
+2026-11-27 15:19:01.104: [INFO] BookmarksSnapshot Startup total=0 bar=0 other=0 mobile=0 showBar=0 showBarNTP=1
+2026-11-27 15:39:49.303: [INFO] BookmarksSnapshot Shutdown total=0 bar=0 other=0 mobile=0 showBar=0 showBarNTP=1
+2026-11-27 15:40:01.969: [INFO] CurrentProfilePath: C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default
+2026-11-27 15:40:01.969: [INFO] Profiles total count: 1
+2026-11-27 15:40:01.969: [INFO] Profile: name=Profile 1 path=C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default lastActive=2026-11-27T15:20:54.568Z
+2026-11-27 15:40:01.969: [INFO] LastUsedProfileDir: C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default
+2026-11-27 15:40:01.969: [INFO] MostRecentlyActiveProfile: name=Profile 1 path=C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default lastActive=2026-11-27T15:20:54.568Z
+2026-11-27 15:40:01.969: [INFO] OnDoneLoading sync enabled: 0
+2026-11-27 15:40:01.969: [INFO] BookmarkModelLoaded, ids_reassigned: 0
+2026-11-27 15:40:01.969: [INFO] BookmarksLoadDropped droppedNodes=0
+2026-11-27 15:40:01.969: [INFO] BookmarksSnapshot Startup total=0 bar=0 other=0 mobile=0 showBar=0 showBarNTP=1
+2026-11-27 15:41:40.356: [INFO] BookmarksSnapshot Shutdown total=0 bar=0 other=0 mobile=0 showBar=0 showBarNTP=1
+2026-11-27 22:36:44.998: [INFO] CurrentProfilePath: C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default
+2026-11-27 22:36:44.998: [INFO] Profiles total count: 1
+2026-11-27 22:36:44.998: [INFO] Profile: name=Profile 1 path=C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default lastActive=2026-11-27T15:41:25.180Z
+2026-11-27 22:36:44.998: [INFO] LastUsedProfileDir: C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default
+2026-11-27 22:36:44.998: [INFO] MostRecentlyActiveProfile: name=Profile 1 path=C:\Users\JACO2\Downloads\safari-browser\SafariBrowser.exe.WebView2\EBWebView\Default lastActive=2026-11-27T15:41:25.180Z
+2026-11-27 22:36:44.998: [INFO] OnDoneLoading sync enabled: 0
+2026-11-27 22:36:44.998: [INFO] BookmarkModelLoaded, ids_reassigned: 0
+2026-11-27 22:36:44.998: [INFO] BookmarksLoadDropped droppedNodes=0
+2026-11-27 22:36:44.998: [INFO] BookmarksSnapshot Startup total=0 bar=0 other=0 mobile=0 showBar=0 showBarNTP=1
+2026-11-27 22:37:12.361: [INFO] BookmarksSnapshot Shutdown total=0 bar=0 other=0 mobile=0 showBar=0 showBarNTP=1
