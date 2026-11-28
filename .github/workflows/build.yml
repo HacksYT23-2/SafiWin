@@ -25,7 +25,7 @@ jobs:
         run: >
           g++ src/main.cpp -o SafariBrowser.exe
           -I include -L lib
-          -lWebView2Loader -lcomctl32 -lole32 -luuid -ldwmapi -lshell32
+          -lWebView2Loader -lcomctl32 -lole32 -luuid -ldwmapi -lgdiplus -lshell32
           -mwindows -std=c++17 -O2 -static
 
       - name: Collect files
