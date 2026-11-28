@@ -20,6 +20,7 @@
 #define ID_ADDRESS       104
 #define ID_SHARE_BTN     105
 #define ID_SIDEBAR_BTN   106
+#define ID_NEWTAB        107
 #define ID_SHARE_COPY    201
 #define ID_SHARE_BROWSER 202
 #define ID_BM_ADD        203
@@ -27,7 +28,7 @@
 // ── Layout ───────────────────────────────────────────────────
 #define TAB_H       34
 #define TOOLBAR_H   48
-#define CHROME_H    (TAB_H + TOOLBAR_H)
+#define CHROME_H    (ChromeH()) // tab bar only shows with 2+ tabs
 #define TAB_MIN_W   72
 #define TAB_CLS_W   16
 #define SIDEBAR_W   260
@@ -58,12 +59,13 @@ struct Tab {
 // ── Globals ──────────────────────────────────────────────────
 static HWND g_hwnd=nullptr, g_addrBar=nullptr;
 static HWND g_back=nullptr, g_forward=nullptr, g_refresh=nullptr;
-static HWND g_shareBtn=nullptr, g_sidebarBtn=nullptr;
+static HWND g_shareBtn=nullptr, g_sidebarBtn=nullptr, g_newTabBtn=nullptr;
 static ICoreWebView2Environment* g_env=nullptr;
 
 static std::vector<Tab>      g_tabs;
 static int  g_activeTab=-1, g_nextTabId=0, g_hoverTab=-1;
 static bool g_sidebarVisible=false;
+static int ChromeH(){return TOOLBAR_H+(g_tabs.size()>1?TAB_H:0);}
 
 static std::vector<Bookmark> g_bookmarks={
     {L"https://www.google.com",L"Google"},
@@ -74,7 +76,7 @@ static std::vector<Bookmark> g_bookmarks={
 };
 
 static HBRUSH g_brChrome=nullptr, g_brAddr=nullptr, g_brSidebar=nullptr;
-static HFONT  g_font=nullptr, g_boldFont=nullptr, g_iconFont=nullptr;
+static HFONT  g_font=nullptr, g_boldFont=nullptr;
 static WNDPROC g_addrOrig=nullptr;
 static RECT g_pill={0,0,0,0};
 
@@ -93,21 +95,18 @@ static void CloseTab(int idx);
 static int CalcTabWidth(){
     RECT rc;GetClientRect(g_hwnd,&rc);
     int n=(std::max)(1,(int)g_tabs.size());
-    return (std::max)(TAB_MIN_W,(int)(rc.right-44)/n);
+    return (std::max)(TAB_MIN_W,(int)(rc.right-8)/n);
 }
-static int  TabLeft(int i){return i*CalcTabWidth();}
+static int  TabLeft(int i){return 4+i*CalcTabWidth();}
 static int  HitTestTab(int x,int y){
     if(y<TOOLBAR_H||y>=CHROME_H)return -1;
-    int i=x/CalcTabWidth();
+    if(x<4)return -1;
+    int i=(x-4)/CalcTabWidth();
     return(i>=0&&i<(int)g_tabs.size())?i:-1;
 }
 static bool IsCloseHit(int x,int y,int i){
     int x0=TabLeft(i)+8,y0=TOOLBAR_H+(TAB_H-TAB_CLS_W)/2-2;
     return x>=x0&&x<=x0+TAB_CLS_W&&y>=y0&&y<=y0+TAB_CLS_W;
-}
-static bool IsNewTabHit(int x,int y){
-    int nx=(int)g_tabs.size()*CalcTabWidth()+6;
-    return y>=TOOLBAR_H&&y<CHROME_H&&x>=nx&&x<nx+30;
 }
 static Tab* FindTab(int id){for(auto&t:g_tabs)if(t.id==id)return &t;return nullptr;}
 static int  TabIdx(int id){for(int i=0;i<(int)g_tabs.size();i++)if(g_tabs[i].id==id)return i;return -1;}
@@ -263,6 +262,25 @@ static void CopyToClipboard(const std::wstring& txt){
     CloseClipboard();
 }
 
+// ── Icons (assets\ui\*.ico) ───
+// Draws an icon centred in rc. Returns false if the file is missing.
+static bool DrawIconFile(HDC dc,const wchar_t* name,const RECT& rc,int size,BYTE alpha=255){
+    std::wstring path=ExeDir()+L"assets\\ui\\"+name+L".ico";
+    HICON icon=(HICON)LoadImageW(nullptr,path.c_str(),IMAGE_ICON,size,size,LR_LOADFROMFILE);
+    if(!icon)return false;
+    int w=rc.right-rc.left,h=rc.bottom-rc.top;
+    // Draw over a copy of the background, then blend, so disabled icons can fade.
+    HDC mem=CreateCompatibleDC(dc);
+    HBITMAP bmp=CreateCompatibleBitmap(dc,w,h);
+    HGDIOBJ old=SelectObject(mem,bmp);
+    BitBlt(mem,0,0,w,h,dc,rc.left,rc.top,SRCCOPY);
+    DrawIconEx(mem,(w-size)/2,(h-size)/2,icon,size,size,0,nullptr,DI_NORMAL);
+    BLENDFUNCTION blend={AC_SRC_OVER,0,alpha,0};
+    GdiAlphaBlend(dc,rc.left,rc.top,w,h,mem,0,0,w,h,blend);
+    SelectObject(mem,old);DeleteObject(bmp);DeleteDC(mem);DestroyIcon(icon);
+    return true;
+}
+
 // ── Drawing ───────────────────────────────────────────────────
 static void FillRound(HDC dc,const RECT& r,COLORREF fill,COLORREF line,int radius){
     HBRUSH b=CreateSolidBrush(fill);HPEN p=CreatePen(PS_SOLID,1,line);
@@ -274,33 +292,22 @@ static void FillRound(HDC dc,const RECT& r,COLORREF fill,COLORREF line,int radiu
 static void DrawTabBar(HDC dc,int width){
     SetBkMode(dc,TRANSPARENT);
     HGDIOBJ of=SelectObject(dc,g_font);
+    if(g_tabs.size()<2){SelectObject(dc,of);return;}
     int tw=CalcTabWidth();
     for(int i=0;i<(int)g_tabs.size();i++){
         int x=TabLeft(i);
+        if(x>=width)break;
         bool act=(i==g_activeTab),hov=(i==g_hoverTab&&!act);
-        RECT r={x+4,TOOLBAR_H,x+tw-4,CHROME_H-5};
+        RECT r={x+2,TOOLBAR_H,x+tw-2,CHROME_H-6};
         FillRound(dc,r,act?COL_TAB_ACT:hov?COL_TAB_HOV:COL_TAB_NRM,act?COL_BORDER:hov?COL_TAB_HOV:COL_TAB_NRM,12);
 
         // Close button on the left
-        int cx=x+8,cy=TOOLBAR_H+(TAB_H-TAB_CLS_W)/2-2;
-        HPEN pen=CreatePen(PS_SOLID,1,COL_SUBTEXT);
-        HGDIOBJ old=SelectObject(dc,pen);
-        MoveToEx(dc,cx+5,cy+5,nullptr);LineTo(dc,cx+12,cy+12);
-        MoveToEx(dc,cx+11,cy+5,nullptr);LineTo(dc,cx+4,cy+12);
-        SelectObject(dc,old);DeleteObject(pen);
+        RECT cr={x+8,r.top,x+24,r.bottom};
+        DrawIconFile(dc,L"stop",cr,12);
 
         RECT tr={x+28,r.top,x+tw-28,r.bottom};
         SetTextColor(dc,act?COL_TEXT:COL_SUBTEXT);
         DrawText(dc,g_tabs[i].title.c_str(),-1,&tr,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
-    }
-    int nx=(int)g_tabs.size()*tw+6;
-    if(nx+30<=width){
-        HPEN pen=CreatePen(PS_SOLID,2,COL_SUBTEXT);
-        HGDIOBJ old=SelectObject(dc,pen);
-        int px=nx+15,py=TOOLBAR_H+(TAB_H-5)/2;
-        MoveToEx(dc,px-5,py,nullptr);LineTo(dc,px+6,py);
-        MoveToEx(dc,px,py-5,nullptr);LineTo(dc,px,py+6);
-        SelectObject(dc,old);DeleteObject(pen);
     }
     SelectObject(dc,of);
 }
@@ -332,8 +339,7 @@ static void DrawSidebar(HDC dc,int clientH){
         SelectObject(dc,iop);SelectObject(dc,iob);DeleteObject(ip);DeleteObject(ib);
 
         RECT ic={ir.left+6,y,ir.left+22,y+26};
-        SetTextColor(dc,COL_SUBTEXT);
-        DrawText(dc,L"\u25C8",1,&ic,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        DrawIconFile(dc,L"bookmark",ic,16);
         RECT tc={ir.left+24,y,ir.right-6,y+26};
         SetTextColor(dc,COL_TEXT);
         DrawText(dc,bm.title.c_str(),-1,&tc,DT_NOPREFIX|DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
@@ -520,6 +526,7 @@ static void CreateNewTab(std::wstring url){
     g_activeTab=(int)g_tabs.size()-1;
     SetWindowText(g_addrBar,t.url==L"safiwin://newtab"?L"safiwin://newtab":t.url.c_str());
     SetWindowText(g_hwnd,L"New Tab \u2013 SafiWin");
+    UpdateBounds();
     if(g_env)g_env->CreateCoreWebView2Controller(g_hwnd,new CtrlCreated(t.id,t.url));
     InvalidateRect(g_hwnd,nullptr,FALSE);
 }
@@ -536,28 +543,14 @@ LRESULT CALLBACK AddrProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 
 
 // ── SafiWin toolbar icon drawing ──────────────────────────────
-static void DrawToolbarGlyph(HDC dc, int id, const RECT& rc, COLORREF color) {
-    const int cx=(rc.left+rc.right)/2, cy=(rc.top+rc.bottom)/2;
-    HPEN pen=CreatePen(PS_SOLID,2,color);
-    HGDIOBJ oldPen=SelectObject(dc,pen);
-    HGDIOBJ oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
-    SetBkMode(dc,TRANSPARENT);
-    if(id==ID_BACK || id==ID_FORWARD) {
-        int dir=(id==ID_BACK)?-1:1;
-        MoveToEx(dc,cx+dir*4,cy-7,nullptr); LineTo(dc,cx-dir*4,cy);
-        LineTo(dc,cx+dir*4,cy+7);
-    } else if(id==ID_REFRESH) {
-        Arc(dc,cx-7,cy-7,cx+7,cy+7,cx+5,cy-6,cx+7,cy+2);
-        MoveToEx(dc,cx+2,cy-8,nullptr); LineTo(dc,cx+7,cy-7); LineTo(dc,cx+6,cy-2);
-    } else if(id==ID_SIDEBAR_BTN) {
-        for(int k=-1;k<=1;k++) { MoveToEx(dc,cx-7,cy+k*5,nullptr); LineTo(dc,cx+7,cy+k*5); }
-    } else if(id==ID_SHARE_BTN) {
-        MoveToEx(dc,cx,cy+7,nullptr); LineTo(dc,cx,cy-5);
-        MoveToEx(dc,cx-5,cy,nullptr); LineTo(dc,cx,cy-6); LineTo(dc,cx+5,cy);
-        MoveToEx(dc,cx-7,cy+4,nullptr); LineTo(dc,cx-7,cy+8); LineTo(dc,cx+7,cy+8); LineTo(dc,cx+7,cy+4);
-    }
-    SelectObject(dc,oldBrush); SelectObject(dc,oldPen);
-    DeleteObject(pen);
+static void DrawToolbarGlyph(HDC dc, int id, const RECT& rc, bool disabled) {
+    const wchar_t* name =
+        id==ID_BACK        ? L"back" :
+        id==ID_FORWARD     ? L"forward" :
+        id==ID_REFRESH     ? L"reload" :
+        id==ID_SIDEBAR_BTN ? L"sidebar" :
+        id==ID_SHARE_BTN   ? L"share" : L"new-tab";
+    DrawIconFile(dc,name,rc,id==ID_REFRESH?16:20,disabled?80:255);
 }
 
 static void DrawToolbarButton(const DRAWITEMSTRUCT* dis) {
@@ -565,10 +558,11 @@ static void DrawToolbarButton(const DRAWITEMSTRUCT* dis) {
     HDC dc=dis->hDC; RECT rc=dis->rcItem;
     bool pressed=(dis->itemState & ODS_SELECTED)!=0;
     bool disabled=(dis->itemState & ODS_DISABLED)!=0;
-    COLORREF bg=pressed?COL_TAB_HOV:COL_CHROME;
+    COLORREF base=dis->CtlID==ID_REFRESH?COL_ADDR_BG:COL_CHROME; // reload sits in the address bar
+    COLORREF bg=pressed?COL_TAB_HOV:base;
     HBRUSH brush=CreateSolidBrush(bg);
     FillRect(dc,&rc,brush); DeleteObject(brush);
-    DrawToolbarGlyph(dc,(int)dis->CtlID,rc,disabled?RGB(185,185,190):RGB(75,75,80));
+    DrawToolbarGlyph(dc,(int)dis->CtlID,rc,disabled);
 }
 
 // ── WndProc ───────────────────────────────────────────────────
@@ -582,17 +576,16 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         g_brSidebar=CreateSolidBrush(COL_SIDEBAR_BG);
         g_font    =CreateFont(14,0,0,0,FW_NORMAL,  0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
         g_boldFont=CreateFont(14,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
-        g_iconFont=CreateFont(16,0,0,0,FW_NORMAL,  0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI Symbol");
 
         g_sidebarBtn=CreateWindow(L"BUTTON",L"Sidebar",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,10,10,30,28,hwnd,(HMENU)ID_SIDEBAR_BTN,nullptr,nullptr);
-        g_back      =CreateWindow(L"BUTTON",L"Back",   WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,50,10,30,28,hwnd,(HMENU)ID_BACK,       nullptr,nullptr);
-        g_forward   =CreateWindow(L"BUTTON",L"Forward",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,82,10,30,28,hwnd,(HMENU)ID_FORWARD,    nullptr,nullptr);
-        g_refresh   =CreateWindow(L"BUTTON",L"Reload", WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,0, 10,30,28,hwnd,(HMENU)ID_REFRESH,    nullptr,nullptr);
+        g_back      =CreateWindow(L"BUTTON",L"Back",   WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,52,10,30,28,hwnd,(HMENU)ID_BACK,       nullptr,nullptr);
+        g_forward   =CreateWindow(L"BUTTON",L"Forward",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,84,10,30,28,hwnd,(HMENU)ID_FORWARD,    nullptr,nullptr);
+        g_refresh   =CreateWindow(L"BUTTON",L"Reload", WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,0, 12,26,24,hwnd,(HMENU)ID_REFRESH,    nullptr,nullptr);
         g_addrBar   =CreateWindowEx(0,L"EDIT",L"safiwin://newtab",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL|ES_CENTER,140,15,400,18,hwnd,(HMENU)ID_ADDRESS,nullptr,nullptr);
         g_shareBtn  =CreateWindow(L"BUTTON",L"Share",  WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,0, 10,30,28,hwnd,(HMENU)ID_SHARE_BTN,  nullptr,nullptr);
 
-        HWND btns[]={g_back,g_forward,g_refresh,g_sidebarBtn,g_shareBtn};
-        for(HWND h:btns)SendMessage(h,WM_SETFONT,(WPARAM)g_iconFont,TRUE);
+        g_newTabBtn =CreateWindow(L"BUTTON",L"New Tab",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,0, 10,30,28,hwnd,(HMENU)ID_NEWTAB,     nullptr,nullptr);
+
         SendMessage(g_addrBar,WM_SETFONT,(WPARAM)g_font,TRUE);
 
         g_addrOrig=(WNDPROC)SetWindowLongPtr(g_addrBar,GWLP_WNDPROC,(LONG_PTR)AddrProc);
@@ -610,9 +603,10 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         int pw=(std::max)(120,(std::min)(640,w-260));
         int px=(std::max)(122,(w-pw)/2);
         g_pill={px,8,px+pw,40};
-        SetWindowPos(g_addrBar, nullptr,px+14,15,pw-28,18,SWP_NOZORDER);
-        SetWindowPos(g_refresh, nullptr,w-40, 10,30,28,SWP_NOZORDER);
-        SetWindowPos(g_shareBtn,nullptr,w-74, 10,30,28,SWP_NOZORDER);
+        SetWindowPos(g_addrBar,  nullptr,px+34,16,pw-68,17,SWP_NOZORDER);
+        SetWindowPos(g_refresh,  nullptr,px+pw-30,12,26,24,SWP_NOZORDER);
+        SetWindowPos(g_shareBtn, nullptr,w-74,10,30,28,SWP_NOZORDER);
+        SetWindowPos(g_newTabBtn,nullptr,w-40,10,30,28,SWP_NOZORDER);
         UpdateBounds();InvalidateRect(hwnd,nullptr,TRUE);
         return 0;}
 
@@ -631,7 +625,7 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         PAINTSTRUCT ps;HDC dc=BeginPaint(hwnd,&ps);
         RECT rc;GetClientRect(hwnd,&rc);
         RECT chr={0,0,rc.right,CHROME_H};FillRect(dc,&chr,g_brChrome);
-        FillRound(dc,g_pill,COL_ADDR_BG,COL_ADDR_BG,16);
+        FillRound(dc,g_pill,COL_ADDR_BG,COL_ADDR_BG,18);
         DrawTabBar(dc,rc.right);
         HPEN sep=CreatePen(PS_SOLID,1,COL_BORDER);HPEN osep=(HPEN)SelectObject(dc,sep);
         MoveToEx(dc,0,CHROME_H-1,nullptr);LineTo(dc,rc.right,CHROME_H-1);
@@ -645,7 +639,6 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     case WM_LBUTTONDOWN:{
         int x=(int)(short)LOWORD(lp),y=(int)(short)HIWORD(lp);
         if(y>=TOOLBAR_H&&y<CHROME_H){
-            if(IsNewTabHit(x,y)){CreateNewTab();return 0;}
             int t=HitTestTab(x,y);
             if(t>=0){if(IsCloseHit(x,y,t))CloseTab(t);else SwitchToTab(t);}
             return 0;
@@ -681,6 +674,9 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 BOOL f=FALSE;g_tabs[g_activeTab].webview->get_CanGoForward(&f);
                 if(f)g_tabs[g_activeTab].webview->GoForward();
             }break;
+        case ID_NEWTAB:
+            CreateNewTab();
+            break;
         case ID_REFRESH:
             if(g_activeTab>=0&&g_tabs[g_activeTab].webview)g_tabs[g_activeTab].webview->Reload();
             break;
@@ -734,7 +730,7 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         }
         if(g_env)g_env->Release();
         DeleteObject(g_brChrome);DeleteObject(g_brAddr);DeleteObject(g_brSidebar);
-        DeleteObject(g_font);DeleteObject(g_boldFont);DeleteObject(g_iconFont);
+        DeleteObject(g_font);DeleteObject(g_boldFont);
         PostQuitMessage(0);return 0;
     }
     return DefWindowProc(hwnd,msg,wp,lp);
