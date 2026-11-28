@@ -1,0 +1,7 @@
+# Browser profile data (history, cookies, logins)
+*.WebView2/
+
+# Downloads and build output
+packages/
+nuget.exe
+*.exe

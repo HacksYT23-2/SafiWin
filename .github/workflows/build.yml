@@ -1,0 +1,41 @@
+name: Build SafiWin
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Compile
+        run: >
+          g++ src/main.cpp -o SafariBrowser.exe
+          -I include -L lib
+          -lWebView2Loader -lcomctl32 -lole32 -luuid -ldwmapi -lshell32
+          -mwindows -std=c++17 -O2 -static
+
+      - name: Collect files
+        run: |
+          mkdir -p dist/src
+          cp SafariBrowser.exe lib/WebView2Loader.dll dist/
+          cp src/homepage.html dist/src/
+          cp -r assets dist/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SafiWin
+          path: dist/
