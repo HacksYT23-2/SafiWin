@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cstring>
 #include "WebView2.h"
 
 // ── IDs ──────────────────────────────────────────────────────
@@ -33,15 +34,16 @@
 #define SIDEBAR_W   260
 
 // ── Colors ───────────────────────────────────────────────────
-#define COL_CHROME     RGB(237,237,242)
-#define COL_TAB_ACT    RGB(255,255,255)
-#define COL_TAB_HOV    RGB(222,222,230)
-#define COL_TAB_NRM    RGB(210,210,218)
-#define COL_ADDR_BG    RGB(242,242,247)
-#define COL_SIDEBAR_BG RGB(246,246,251)
-#define COL_TEXT       RGB(28,28,30)
-#define COL_SUBTEXT    RGB(110,110,116)
-#define COL_BORDER     RGB(200,200,207)
+// Monochrome SafiWin blue theme: every browser surface stays in the blue family.
+#define COL_CHROME     RGB(239,245,252)
+#define COL_TAB_ACT    RGB(250,253,255)
+#define COL_TAB_HOV    RGB(229,240,252)
+#define COL_TAB_NRM    RGB(235,242,250)
+#define COL_ADDR_BG    RGB(228,239,251)
+#define COL_SIDEBAR_BG RGB(241,247,253)
+#define COL_TEXT       RGB(31,54,82)
+#define COL_SUBTEXT    RGB(91,119,151)
+#define COL_BORDER     RGB(196,216,239)
 
 // ── Types ────────────────────────────────────────────────────
 struct Bookmark { std::wstring url, title; };
@@ -76,38 +78,6 @@ static HFONT  g_font=nullptr, g_boldFont=nullptr, g_iconFont=nullptr;
 static WNDPROC g_addrOrig=nullptr;
 
 // ── Homepage ─────────────────────────────────────────────────
-static const char* HP_HTML=R"(<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Start Page</title>
-<style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,'Segoe UI',sans-serif;background:linear-gradient(135deg,#e8eaf6,#fce4ec 50%,#e3f2fd);min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#1c1c1e}
-.clock{font-size:68px;font-weight:200;letter-spacing:-2px;margin-bottom:4px}
-.date{font-size:17px;color:#6e6e73;margin-bottom:44px}
-.search{background:rgba(255,255,255,.75);backdrop-filter:blur(20px);border-radius:22px;padding:12px 22px;width:520px;font-size:16px;border:1px solid rgba(0,0,0,.08);outline:none;color:#1c1c1e;text-align:center;box-shadow:0 2px 20px rgba(0,0,0,.08);transition:box-shadow .2s}
-.search:focus{box-shadow:0 2px 30px rgba(0,0,0,.15);background:rgba(255,255,255,.95)}
-.search::placeholder{color:#8e8e93}
-.favs{margin-top:48px;display:flex;gap:24px;flex-wrap:wrap;justify-content:center}
-.fav{display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer}
-.icon{width:56px;height:56px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:24px;box-shadow:0 2px 12px rgba(0,0,0,.12);background:rgba(255,255,255,.85);transition:transform .15s}
-.fav:hover .icon{transform:scale(1.08)}
-.label{font-size:11px;color:#6e6e73}
-</style></head><body>
-<div class="clock" id="c">00:00</div>
-<div class="date" id="d"></div>
-<input class="search" id="s" placeholder="Search or enter website name" autofocus>
-<div class="favs">
-  <div class="fav" onclick="go('https://www.google.com')"><div class="icon">🔍</div><span class="label">Google</span></div>
-  <div class="fav" onclick="go('https://www.youtube.com')"><div class="icon">▶️</div><span class="label">YouTube</span></div>
-  <div class="fav" onclick="go('https://www.github.com')"><div class="icon">🐙</div><span class="label">GitHub</span></div>
-  <div class="fav" onclick="go('https://www.reddit.com')"><div class="icon">🤖</div><span class="label">Reddit</span></div>
-  <div class="fav" onclick="go('https://twitter.com')"><div class="icon">🐦</div><span class="label">Twitter</span></div>
-  <div class="fav" onclick="go('https://www.apple.com')"><div class="icon">🍎</div><span class="label">Apple</span></div>
-</div>
-<script>
-function tick(){var n=new Date(),h=String(n.getHours()).padStart(2,'0'),m=String(n.getMinutes()).padStart(2,'0');document.getElementById('c').textContent=h+':'+m;var dy=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],mo=['January','February','March','April','May','June','July','August','September','October','November','December'];document.getElementById('d').textContent=dy[n.getDay()]+', '+mo[n.getMonth()]+' '+n.getDate();}
-tick();setInterval(tick,10000);
-function go(u){location.href=u;}
-document.getElementById('s').addEventListener('keydown',function(e){if(e.key!=='Enter')return;var v=this.value.trim();if(!v)return;location.href=/^https?:\/\//i.test(v)?v:(/^[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/.test(v)&&!v.includes(' '))?'https://'+v:'https://www.google.com/search?q='+encodeURIComponent(v);});
-</script></body></html>)";
 
 // ── Forward declarations ──────────────────────────────────────
 static void NavigateTo(std::wstring url);
@@ -143,8 +113,21 @@ static Tab* FindTab(int id){for(auto&t:g_tabs)if(t.id==id)return &t;return nullp
 static int  TabIdx(int id){for(int i=0;i<(int)g_tabs.size();i++)if(g_tabs[i].id==id)return i;return -1;}
 
 static void EnableRoundedCorners(HWND hwnd){
-    DWORD p=2;DwmSetWindowAttribute(hwnd,33,&p,sizeof(p));
-    MARGINS m={1,1,1,1};DwmExtendFrameIntoClientArea(hwnd,&m);
+    DWORD p=2;
+    DwmSetWindowAttribute(hwnd,33,&p,sizeof(p));
+
+    // Windows 11 title bar: match the all-blue SafiWin browser chrome.
+    BOOL darkMode=FALSE;
+    COLORREF caption=RGB(239,245,252);
+    COLORREF captionText=RGB(31,54,82);
+    COLORREF border=RGB(196,216,239);
+    DwmSetWindowAttribute(hwnd,20,&darkMode,sizeof(darkMode)); // immersive dark mode
+    DwmSetWindowAttribute(hwnd,35,&caption,sizeof(caption));   // caption color
+    DwmSetWindowAttribute(hwnd,36,&captionText,sizeof(captionText)); // caption text
+    DwmSetWindowAttribute(hwnd,34,&border,sizeof(border));    // window border
+
+    MARGINS m={1,1,1,1};
+    DwmExtendFrameIntoClientArea(hwnd,&m);
 }
 
 static void UpdateBounds(){
@@ -162,17 +145,63 @@ static void UpdateBounds(){
     }
 }
 
-static void LoadHomepage(ICoreWebView2* wv){
-    if(!wv){
-        if(g_activeTab<0||g_activeTab>=(int)g_tabs.size())return;
-        wv=g_tabs[g_activeTab].webview;
-        g_tabs[g_activeTab].url=L"safari://newtab";
-        g_tabs[g_activeTab].title=L"New Tab";
+static std::string LoadFileAsString(const std::string& path) {
+    HANDLE hf = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) return "";
+
+    DWORD sz = GetFileSize(hf, nullptr);
+    if (sz == INVALID_FILE_SIZE) {
+        CloseHandle(hf);
+        return "";
     }
-    if(!wv)return;
-    std::string h(HP_HTML);std::wstring w(h.begin(),h.end());
-    wv->NavigateToString(w.c_str());
-    SetWindowText(g_addrBar,L"safari://newtab");
+
+    std::string buf(sz, '\0');
+    DWORD read = 0;
+    if (sz > 0) {
+        if (!ReadFile(hf, &buf[0], sz, &read, nullptr)) {
+            CloseHandle(hf);
+            return "";
+        }
+        buf.resize(read);
+    }
+
+    CloseHandle(hf);
+    return buf;
+}
+
+static void LoadHomepage(ICoreWebView2* wv) {
+    if (!wv) {
+        if (g_activeTab < 0 || g_activeTab >= (int)g_tabs.size()) return;
+        wv = g_tabs[g_activeTab].webview;
+        g_tabs[g_activeTab].url   = L"safari://newtab";
+        g_tabs[g_activeTab].title = L"New Tab";
+    }
+    if (!wv) return;
+
+    // Try to load homepage.html next to the executable first, then src/.
+    std::string html = LoadFileAsString("homepage.html");
+    if (html.empty()) html = LoadFileAsString("src/homepage.html");
+    if (html.empty()) {
+        // Fallback minimal page.
+        html = "<html><body style='font-family:sans-serif;text-align:center;padding-top:200px'>"
+               "<h1>Safari</h1><p>homepage.html not found</p></body></html>";
+    }
+
+    // homepage.html is expected to be UTF-8. Convert it to UTF-16 for WebView2.
+    int wideLen = MultiByteToWideChar(CP_UTF8, 0, html.data(),
+        (int)html.size(), nullptr, 0);
+    std::wstring whtml;
+    if (wideLen > 0) {
+        whtml.resize(wideLen);
+        MultiByteToWideChar(CP_UTF8, 0, html.data(), (int)html.size(),
+            &whtml[0], wideLen);
+    } else {
+        // Fallback for plain ASCII/legacy homepage files.
+        whtml.assign(html.begin(), html.end());
+    }
+    wv->NavigateToString(whtml.c_str());
+    SetWindowText(g_addrBar, L"safari://newtab");
 }
 
 static void NavigateTo(std::wstring url){
@@ -225,7 +254,7 @@ static void DrawTabBar(HDC dc,int width){
 
         // Active tab: blue top bar
         if(act){
-            HPEN p=CreatePen(PS_SOLID,2,RGB(0,122,255));
+            HPEN p=CreatePen(PS_SOLID,2,RGB(32,128,226));
             HPEN op=(HPEN)SelectObject(dc,p);
             MoveToEx(dc,x+3,1,nullptr);LineTo(dc,x+tw-3,1);
             SelectObject(dc,op);DeleteObject(p);
@@ -239,8 +268,11 @@ static void DrawTabBar(HDC dc,int width){
         // Close (×) button
         int cx=x+tw-TAB_CLS_W-6,cy=(TAB_H-TAB_CLS_W)/2;
         RECT cr={cx,cy,cx+TAB_CLS_W,cy+TAB_CLS_W};
-        SetTextColor(dc,COL_SUBTEXT);
-        DrawText(dc,L"\u00D7",1,&cr,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        HPEN closePen=CreatePen(PS_SOLID,1,RGB(91,119,151));
+        HGDIOBJ oldClosePen=SelectObject(dc,closePen);
+        MoveToEx(dc,cx+4,cy+4,nullptr);LineTo(dc,cx+12,cy+12);
+        MoveToEx(dc,cx+12,cy+4,nullptr);LineTo(dc,cx+4,cy+12);
+        SelectObject(dc,oldClosePen);DeleteObject(closePen);
 
         // Tab title
         RECT tr={x+10,0,cx-4,TAB_H};
@@ -257,8 +289,12 @@ static void DrawTabBar(HDC dc,int width){
         HPEN op=(HPEN)SelectObject(dc,np);HBRUSH ob=(HBRUSH)SelectObject(dc,nb);
         RoundRect(dc,nr.left,nr.top,nr.right,nr.bottom,6,6);
         SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(np);DeleteObject(nb);
-        SetTextColor(dc,COL_TEXT);
-        DrawText(dc,L"+",1,&nr,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        HPEN plusPen=CreatePen(PS_SOLID,1,RGB(20,112,207));
+        HGDIOBJ oldPlusPen=SelectObject(dc,plusPen);
+        int pcx=(nr.left+nr.right)/2,pcy=(nr.top+nr.bottom)/2;
+        MoveToEx(dc,pcx-4,pcy,nullptr);LineTo(dc,pcx+4,pcy);
+        MoveToEx(dc,pcx,pcy-4,nullptr);LineTo(dc,pcx,pcy+4);
+        SelectObject(dc,oldPlusPen);DeleteObject(plusPen);
     }
     SelectObject(dc,of);
 }
@@ -455,6 +491,51 @@ LRESULT CALLBACK AddrProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     return CallWindowProc(g_addrOrig,hwnd,msg,wp,lp);
 }
 
+
+// ── SafiWin toolbar icon drawing ──────────────────────────────
+static void DrawToolbarGlyph(HDC dc, int id, const RECT& rc) {
+    const int cx=(rc.left+rc.right)/2, cy=(rc.top+rc.bottom)/2;
+    HPEN pen=CreatePen(PS_SOLID,2,RGB(20,112,207));
+    HGDIOBJ oldPen=SelectObject(dc,pen);
+    HGDIOBJ oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+    SetBkMode(dc,TRANSPARENT);
+    if(id==ID_BACK || id==ID_FORWARD) {
+        int dir=(id==ID_BACK)?-1:1;
+        MoveToEx(dc,cx+dir*4,cy-7,nullptr); LineTo(dc,cx-dir*4,cy);
+        LineTo(dc,cx+dir*4,cy+7);
+    } else if(id==ID_REFRESH) {
+        Arc(dc,cx-7,cy-7,cx+7,cy+7,cx+5,cy-6,cx+7,cy+2);
+        MoveToEx(dc,cx+2,cy-8,nullptr); LineTo(dc,cx+7,cy-7); LineTo(dc,cx+6,cy-2);
+    } else if(id==ID_SIDEBAR_BTN) {
+        for(int k=-1;k<=1;k++) { MoveToEx(dc,cx-7,cy+k*5,nullptr); LineTo(dc,cx+7,cy+k*5); }
+    } else if(id==ID_SHARE_BTN) {
+        MoveToEx(dc,cx,cy+7,nullptr); LineTo(dc,cx,cy-5);
+        MoveToEx(dc,cx-5,cy,nullptr); LineTo(dc,cx,cy-6); LineTo(dc,cx+5,cy);
+        MoveToEx(dc,cx-7,cy+4,nullptr); LineTo(dc,cx-7,cy+8); LineTo(dc,cx+7,cy+8); LineTo(dc,cx+7,cy+4);
+    }
+    SelectObject(dc,oldBrush); SelectObject(dc,oldPen);
+    DeleteObject(pen);
+}
+
+static void DrawToolbarButton(const DRAWITEMSTRUCT* dis) {
+    if(!dis) return;
+    HDC dc=dis->hDC; RECT rc=dis->rcItem;
+    bool pressed=(dis->itemState & ODS_SELECTED)!=0;
+    bool disabled=(dis->itemState & ODS_DISABLED)!=0;
+    COLORREF bg=pressed?RGB(224,239,255):RGB(239,245,252);
+    HBRUSH brush=CreateSolidBrush(bg);
+    FillRect(dc,&rc,brush); DeleteObject(brush);
+    if(pressed) {
+        HPEN border=CreatePen(PS_SOLID,1,RGB(160,198,238));
+        HGDIOBJ old=SelectObject(dc,border);
+        HGDIOBJ oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+        RoundRect(dc,rc.left+1,rc.top+1,rc.right-1,rc.bottom-1,8,8);
+        SelectObject(dc,oldBrush); SelectObject(dc,old); DeleteObject(border);
+    }
+    if(disabled) SetTextColor(dc,RGB(170,177,188));
+    DrawToolbarGlyph(dc,(int)dis->CtlID,rc);
+}
+
 // ── WndProc ───────────────────────────────────────────────────
 LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     switch(msg){
@@ -468,12 +549,12 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         g_boldFont=CreateFont(14,0,0,0,FW_SEMIBOLD,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI");
         g_iconFont=CreateFont(16,0,0,0,FW_NORMAL,  0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH|FF_DONTCARE,L"Segoe UI Symbol");
 
-        g_back      =CreateWindow(L"BUTTON",L"\u2039",WS_CHILD|WS_VISIBLE|BS_FLAT,8,  TAB_H+9,30,28,hwnd,(HMENU)ID_BACK,       nullptr,nullptr);
-        g_forward   =CreateWindow(L"BUTTON",L"\u203A",WS_CHILD|WS_VISIBLE|BS_FLAT,40, TAB_H+9,30,28,hwnd,(HMENU)ID_FORWARD,    nullptr,nullptr);
-        g_refresh   =CreateWindow(L"BUTTON",L"\u21BB",WS_CHILD|WS_VISIBLE|BS_FLAT,72, TAB_H+9,30,28,hwnd,(HMENU)ID_REFRESH,    nullptr,nullptr);
-        g_sidebarBtn=CreateWindow(L"BUTTON",L"\u2630",WS_CHILD|WS_VISIBLE|BS_FLAT,106,TAB_H+9,30,28,hwnd,(HMENU)ID_SIDEBAR_BTN,nullptr,nullptr);
+        g_back      =CreateWindow(L"BUTTON",L"\u2039",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,8,  TAB_H+9,30,28,hwnd,(HMENU)ID_BACK,       nullptr,nullptr);
+        g_forward   =CreateWindow(L"BUTTON",L"\u203A",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,40, TAB_H+9,30,28,hwnd,(HMENU)ID_FORWARD,    nullptr,nullptr);
+        g_refresh   =CreateWindow(L"BUTTON",L"\u21BB",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,72, TAB_H+9,30,28,hwnd,(HMENU)ID_REFRESH,    nullptr,nullptr);
+        g_sidebarBtn=CreateWindow(L"BUTTON",L"\u2630",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,106,TAB_H+9,30,28,hwnd,(HMENU)ID_SIDEBAR_BTN,nullptr,nullptr);
         g_addrBar   =CreateWindowEx(0,L"EDIT",L"safari://newtab",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL|ES_CENTER,140,TAB_H+11,600,24,hwnd,(HMENU)ID_ADDRESS,nullptr,nullptr);
-        g_shareBtn  =CreateWindow(L"BUTTON",L"\u2191",WS_CHILD|WS_VISIBLE|BS_FLAT,0,TAB_H+9,30,28,hwnd,(HMENU)ID_SHARE_BTN,nullptr,nullptr);
+        g_shareBtn  =CreateWindow(L"BUTTON",L"\u2191",WS_CHILD|WS_VISIBLE|BS_OWNERDRAW,0,TAB_H+9,30,28,hwnd,(HMENU)ID_SHARE_BTN,nullptr,nullptr);
 
         HWND btns[]={g_back,g_forward,g_refresh,g_sidebarBtn,g_shareBtn};
         for(HWND h:btns)SendMessage(h,WM_SETFONT,(WPARAM)g_iconFont,TRUE);
@@ -491,6 +572,10 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         SetWindowPos(g_shareBtn,nullptr,shareX,TAB_H+9, shareW,28,SWP_NOZORDER);
         UpdateBounds();InvalidateRect(hwnd,nullptr,TRUE);
         return 0;}
+
+    case WM_DRAWITEM:
+        DrawToolbarButton((const DRAWITEMSTRUCT*)lp);
+        return TRUE;
 
     case WM_PAINT:{
         PAINTSTRUCT ps;HDC dc=BeginPaint(hwnd,&ps);
@@ -577,11 +662,19 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
         return 0;
 
     case WM_CTLCOLOREDIT:
-        if((HWND)lp==g_addrBar){SetBkColor((HDC)wp,COL_ADDR_BG);SetTextColor((HDC)wp,COL_TEXT);return(LRESULT)g_brAddr;}
+        if((HWND)lp==g_addrBar){
+            SetBkColor((HDC)wp,COL_ADDR_BG);
+            SetTextColor((HDC)wp,COL_TEXT);
+            return(LRESULT)g_brAddr;
+        }
+        SetBkColor((HDC)wp,COL_CHROME);
+        SetTextColor((HDC)wp,COL_TEXT);
         return(LRESULT)g_brChrome;
     case WM_CTLCOLORBTN:
     case WM_CTLCOLORSTATIC:
-        SetBkColor((HDC)wp,COL_CHROME);return(LRESULT)g_brChrome;
+        SetBkColor((HDC)wp,COL_CHROME);
+        SetTextColor((HDC)wp,COL_TEXT);
+        return(LRESULT)g_brChrome;
 
     case WM_DESTROY:
         for(auto&t:g_tabs){
@@ -603,13 +696,17 @@ int WINAPI WinMain(HINSTANCE hInst,HINSTANCE,LPSTR,int nShow){
     WNDCLASSEX wc={sizeof(wc)};
     wc.lpfnWndProc=WndProc;wc.hInstance=hInst;
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
-    wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
+    wc.hbrBackground=CreateSolidBrush(COL_CHROME);
     wc.lpszClassName=L"SafariBrowser";
-    wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);
+    HICON appIcon=(HICON)LoadImageW(nullptr,L"assets\\safiwin.ico",IMAGE_ICON,0,0,LR_LOADFROMFILE|LR_DEFAULTSIZE);
+    if(!appIcon) appIcon=LoadIcon(nullptr,IDI_APPLICATION);
+    wc.hIcon=appIcon;
+    wc.hIconSm=appIcon;
     RegisterClassEx(&wc);
-    HWND hwnd=CreateWindowEx(0,L"SafariBrowser",L"Safari",
+    HWND hwnd=CreateWindowEx(0,L"SafariBrowser",L"SafiWin",
         WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1280,820,
         nullptr,nullptr,hInst,nullptr);
+    if(appIcon) { SendMessage(hwnd,WM_SETICON,ICON_BIG,(LPARAM)appIcon); SendMessage(hwnd,WM_SETICON,ICON_SMALL,(LPARAM)appIcon); }
     ShowWindow(hwnd,nShow);UpdateWindow(hwnd);
     MSG msg;
     while(GetMessage(&msg,nullptr,0,0)){
@@ -622,6 +719,7 @@ int WINAPI WinMain(HINSTANCE hInst,HINSTANCE,LPSTR,int nShow){
         }
         TranslateMessage(&msg);DispatchMessage(&msg);
     }
+    if(appIcon && appIcon!=LoadIcon(nullptr,IDI_APPLICATION)) DestroyIcon(appIcon);
     CoUninitialize();
     return(int)msg.wParam;
 }

@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$mingw = "C:\Qt\Tools\mingw1510_64\bin"
+$mingw = "C:\msys64\ucrt64\bin"
 
 Write-Host "Downloading NuGet..."
 Invoke-WebRequest -Uri "https://dist.nuget.org/win-x86-commandline/latest/nuget.exe" -OutFile "nuget.exe"

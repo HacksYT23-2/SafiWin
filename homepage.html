@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>SafiWin — Start Page</title>
+<style>
+:root{
+ --blue:#0878df;--blue2:#1469c7;--ink:#273449;--muted:#718096;
+ --glass:rgba(255,255,255,.78);--glass-edge:rgba(255,255,255,.72);
+ --shadow:0 12px 34px rgba(31,57,93,.16);
+}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;min-height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--ink)}
+body{min-height:100vh;overflow-x:hidden;background:#a9c0e8}
+button,a{font:inherit}
+.wallpaper{position:fixed;inset:0;z-index:-2;overflow:hidden;background:
+ radial-gradient(ellipse at 76% 8%,rgba(255,255,255,.43),transparent 34%),
+ linear-gradient(135deg,#8fb5eb 0%,#b5c5f2 48%,#e1d9f2 100%)}
+.wallpaper:before{content:"";position:absolute;inset:0;background:
+ radial-gradient(ellipse at 0% 90%,rgba(39,93,173,.3),transparent 45%),
+ radial-gradient(ellipse at 92% 100%,rgba(255,255,255,.5),transparent 35%)}
+.wave{position:absolute;left:-7%;bottom:-13%;width:90%;height:72%;filter:drop-shadow(0 -2px 3px rgba(24,10,20,.2))}
+.wave path{fill:#09090d}.wave .line{fill:none;stroke:#bcaab5;stroke-width:4;opacity:.9}
+.page{width:min(1100px,100%);min-height:100vh;margin:0 auto;padding:clamp(80px,18vh,170px) 40px 116px;position:relative}
+.brand{display:flex;justify-content:center;align-items:center;gap:12px;margin:0 auto 56px;color:#fff;text-shadow:0 2px 9px rgba(18,37,70,.2)}
+.brand-mark{width:48px;height:48px;border-radius:15px;background:linear-gradient(145deg,#269cff,#0757c8);display:grid;place-items:center;box-shadow:0 7px 20px rgba(0,76,170,.25)}
+.brand-mark svg{width:28px;height:28px}.brand-name{font-size:21px;font-weight:750;letter-spacing:-.55px}
+.clock{text-align:center;color:#fff;text-shadow:0 2px 12px rgba(27,44,76,.16);margin-bottom:42px}
+.time{font-size:clamp(54px,7vw,88px);font-weight:250;letter-spacing:-4px;line-height:1}
+.date{font-size:17px;color:rgba(255,255,255,.9);margin-top:13px}
+.search-wrap{width:min(760px,100%);margin:0 auto 54px;position:relative}
+.search{height:62px;width:100%;border:1px solid rgba(255,255,255,.68);border-radius:19px;background:rgba(255,255,255,.83);box-shadow:var(--shadow);display:flex;align-items:center;gap:14px;padding:0 22px;backdrop-filter:blur(22px)}
+.search svg{width:22px;height:22px;color:#6686aa;flex:none}
+.search input{border:0;outline:0;background:transparent;width:100%;height:100%;font-size:16px;color:#26364c}
+.search input::placeholder{color:#8995a6}
+.section{width:min(900px,100%);margin:0 auto}
+.section-head{height:30px;display:flex;align-items:center;justify-content:space-between;margin:0 0 16px;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.22)}
+.section-head h2{font-size:14px;font-weight:750;letter-spacing:1.1px;text-transform:uppercase;margin:0}
+.section-head span{font-size:12px;opacity:.88}
+.favorites-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:14px;align-items:start}
+.favorite{min-width:0;display:flex;flex-direction:column;align-items:center;gap:9px;text-decoration:none;color:#fff;text-align:center}
+.favorite-icon{width:72px;height:72px;border-radius:19px;background:rgba(255,255,255,.9);border:1px solid rgba(255,255,255,.72);box-shadow:0 7px 22px rgba(34,54,88,.16);display:grid;place-items:center;color:#1673d1;transition:transform .18s,box-shadow .18s}
+.favorite-icon svg{width:31px;height:31px;display:block}
+.favorite:hover .favorite-icon{transform:translateY(-4px);box-shadow:0 12px 25px rgba(34,54,88,.22)}
+.favorite-label{font-size:12px;line-height:16px;text-shadow:0 1px 4px rgba(0,0,0,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.privacy-area{margin:48px auto 0;display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:22px;align-items:start}
+.privacy-title{font-size:17px;font-weight:700;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.24);margin:0 0 13px}
+.privacy-card{min-height:70px;border:1px solid var(--glass-edge);border-radius:15px;background:linear-gradient(105deg,rgba(255,255,255,.78),rgba(255,255,255,.94));box-shadow:var(--shadow);display:flex;align-items:center;gap:14px;padding:14px 18px;backdrop-filter:blur(24px)}
+.privacy-icon{width:36px;height:36px;flex:none;border-radius:11px;background:#e8f2ff;color:#1674d4;display:grid;place-items:center}
+.privacy-icon svg{width:21px;height:21px}
+.privacy-copy{font-size:12px;color:#4d5b70;line-height:1.5}
+.privacy-copy strong{display:block;font-size:14px;color:#26364c;margin-bottom:2px}
+.customize{padding:14px;border-radius:15px;background:rgba(255,255,255,.86);border:1px solid rgba(255,255,255,.76);box-shadow:var(--shadow);backdrop-filter:blur(22px);font-size:12px;color:#4b596d}
+.customize-title{font-size:11px;font-weight:750;letter-spacing:.8px;text-transform:uppercase;color:#718096;margin:0 0 11px}
+.customize label{display:flex;align-items:center;gap:9px;margin:0 0 10px;cursor:pointer;white-space:nowrap}
+.customize label svg{width:15px;height:15px;color:#647d9c;flex:none}
+.customize input{accent-color:#1684ed;margin:0 0 0 auto;width:14px;height:14px}
+.rule{height:1px;background:rgba(70,85,110,.15);margin:12px 0}
+.backgrounds{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.swatch{height:42px;border-radius:9px;border:2px solid transparent;cursor:pointer;background:linear-gradient(135deg,#92b7ed,#e6dff3)}
+.swatch.alt{background:linear-gradient(135deg,#0c2545,#477dbd)}
+.swatch.active{border-color:#0878df}
+.dock-wrap{position:fixed;z-index:4;left:50%;bottom:15px;transform:translateX(-50%);width:min(780px,calc(100% - 36px));padding:9px 13px;border-radius:20px;background:rgba(235,241,252,.57);border:1px solid rgba(255,255,255,.62);box-shadow:0 9px 32px rgba(36,49,84,.2);backdrop-filter:blur(28px)}
+.dock{display:flex;align-items:center;justify-content:center;gap:10px}
+.dock a{width:45px;height:45px;border-radius:13px;display:grid;place-items:center;text-decoration:none;color:#fff;box-shadow:0 4px 11px rgba(25,40,72,.16);transition:transform .16s}
+.dock a svg{width:24px;height:24px;display:block}
+.dock a:hover{transform:translateY(-6px) scale(1.07)}
+.dock .finder{background:linear-gradient(135deg,#72d5f4 0 50%,#267bd3 50%)}
+.dock .launch{background:linear-gradient(135deg,#7385ec,#a14fd4)}
+.dock .safari{background:linear-gradient(135deg,#42b9ef,#1264cb)}
+.dock .mail{background:linear-gradient(135deg,#8bd4f7,#397edc)}
+.dock .maps{background:linear-gradient(135deg,#71d5a0,#398bd8)}
+.dock .photos{background:linear-gradient(135deg,#ffb65f,#ec6b99)}
+.dock .music{background:linear-gradient(135deg,#f45b80,#d32658)}
+.dock .settings{background:linear-gradient(135deg,#9da8b9,#58677d)}
+.dock .downloads{background:linear-gradient(135deg,#6cc7f2,#1c75d0)}
+.dock .trash{background:linear-gradient(135deg,#dce4f0,#8796aa);color:#4c5b70}
+.dock-sep{width:1px;height:34px;background:rgba(53,69,96,.24);margin:0 2px}
+svg.icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:900px){
+ .page{padding:65px 25px 112px}.favorites-grid{grid-template-columns:repeat(4,minmax(0,1fr));row-gap:22px}
+ .privacy-area{grid-template-columns:1fr}.customize{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+ .customize-title,.rule,.backgrounds{grid-column:1/-1}.customize label{margin:0}
+}
+@media(max-width:560px){
+ .page{padding:45px 18px 105px}.brand{margin-bottom:36px}.search-wrap{margin-bottom:38px}
+ .favorites-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:18px 8px}
+ .favorite-icon{width:58px;height:58px;border-radius:16px}.favorite-icon svg{width:27px;height:27px}
+ .privacy-area{margin-top:35px}.section-head span{display:none}
+ .dock-wrap{bottom:8px;padding:7px}.dock{gap:6px}.dock a{width:35px;height:35px;border-radius:10px}.dock a svg{width:20px;height:20px}
+ .dock-sep{height:27px}
+}
+</style>
+</head>
+<body>
+<!-- One shared SVG symbol library keeps every icon crisp, aligned and consistent. -->
+<svg aria-hidden="true" width="0" height="0" style="position:absolute;overflow:hidden">
+ <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="m15.8 8.2-2.6 5-5 2.6 2.6-5z"/><path d="m13.2 13.2 2.6-5"/></symbol>
+ <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></symbol>
+ <symbol id="i-play" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none"/></symbol>
+ <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
+ <symbol id="i-reddit" viewBox="0 0 24 24"><path d="M8 10.5 9.5 5l5 1 1 3"/><path d="M5 12c0-2 3-3.5 7-3.5s7 1.5 7 3.5v4c0 2-3 3.5-7 3.5S5 18 5 16z"/><path d="M8.5 14.5h.1M15.5 14.5h.1M9 17c1.8 1.2 4.2 1.2 6 0"/><circle cx="18.5" cy="7" r="1.5"/></symbol>
+ <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+ <symbol id="i-apple" viewBox="0 0 24 24"><path d="M16.8 13.1c0-2 1.6-3 1.7-3.1-1-1.5-2.6-1.7-3.2-1.7-1.4-.1-2.7.8-3.4.8s-1.8-.8-3-.8c-1.6 0-3.1 1-3.9 2.4-1.7 3-.4 7.4 1.2 9.8.8 1.2 1.7 2.5 2.9 2.4 1.1 0 1.6-.7 3-.7s1.9.7 3.1.7c1.3 0 2.1-1.2 2.9-2.4.9-1.3 1.2-2.5 1.2-2.6-.1 0-2.5-1-2.5-4.8z"/><path d="M14.8 6.5c.6-.7 1-1.7.9-2.7-.9 0-2 .6-2.7 1.3-.6.7-1.1 1.7-1 2.6 1 .1 2.1-.5 2.8-1.2z"/></symbol>
+ <symbol id="i-x" viewBox="0 0 24 24"><path d="M4 4 20 20M20 4 4 20"/></symbol>
+ <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.2 11.2a2 2 0 0 0 2 1.6h8.6a2 2 0 0 0 1.9-1.4L22 8H6"/><circle cx="10" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></symbol>
+ <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 6.5h.1M11 6.5h.1"/></symbol>
+ <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+ <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></symbol>
+ <symbol id="i-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15"/><path d="M12 8a2.5 2.5 0 1 0 0 5c1.4 0 2.5-1.1 2.5-2.5S13.4 8 12 8z"/></symbol>
+ <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></symbol>
+ <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+ <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.6.9l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.6-.9l-1.7.6-1.4-2.4 1.4-1.1a7 7 0 0 1 0-1.9l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.6-.9l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.6.9l1.7-.6 1.4 2.4-1.4 1.1a7 7 0 0 1 0 1.8z"/></symbol>
+ <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></symbol>
+ <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></symbol>
+ <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/></symbol>
+ <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></symbol>
+ <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+ <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l1 2.5 2.5 1-2.5 1L19 23l-1-2.5-2.5-1 2.5-1z"/></symbol>
+ <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22zM4 5.5V22M8 7h8"/></symbol>
+ <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9a4.5 4.5 0 0 0 1 9z"/></symbol>
+</svg>
+<div class="wallpaper" aria-hidden="true">
+ <svg class="wave" viewBox="0 0 1200 720" preserveAspectRatio="none">
+  <path d="M0 720 C150 570 245 280 430 170 C590 75 745 190 930 345 C1040 435 1120 560 1200 720 Z"/>
+  <path class="line" d="M0 720 C155 560 255 300 440 195 C600 105 755 215 940 370 C1050 460 1130 590 1200 720"/>
+  <path class="line" d="M0 720 C145 590 235 345 425 235 C585 145 745 250 930 405 C1040 495 1120 615 1200 720"/>
+  <path class="line" d="M0 720 C135 620 220 395 410 280 C570 185 730 290 915 445 C1025 535 1110 645 1200 720"/>
+  <path class="line" d="M0 720 C125 650 205 445 395 330 C555 225 715 330 900 485 C1010 575 1095 675 1200 720"/>
+  <path class="line" d="M0 720 C115 680 190 495 380 380 C540 265 700 370 885 525 C995 615 1080 700 1200 720"/>
+  <path class="line" d="M0 720 C105 710 175 545 365 430 C525 305 685 410 870 565 C980 655 1065 720 1200 720"/>
+ </svg>
+</div>
+<main class="page">
+ <header class="brand">
+  <span class="brand-mark"><svg class="icon" viewBox="0 0 24 24"><use href="#i-compass"/></svg></span>
+  <span class="brand-name">SafiWin</span>
+ </header>
+ <section class="clock" aria-label="Current date and time">
+  <div class="time" id="time">--:--</div><div class="date" id="date"> </div>
+ </section>
+ <form class="search-wrap" id="searchForm">
+  <div class="search"><svg class="icon"><use href="#i-search"/></svg><input id="query" type="text" placeholder="Search the web or enter an address" autocomplete="off" aria-label="Search or enter address"></div>
+ </form>
+ <section class="section" id="favorites">
+  <div class="section-head"><h2>Favorites</h2><span>Your favorite places, one click away</span></div>
+  <div class="favorites-grid">
+   <a class="favorite" href="https://www.apple.com"><span class="favorite-icon"><svg class="icon"><use href="#i-apple"/></svg></span><span class="favorite-label">Apple</span></a>
+   <a class="favorite" href="https://www.google.com"><span class="favorite-icon"><svg class="icon"><use href="#i-search"/></svg></span><span class="favorite-label">Google</span></a>
+   <a class="favorite" href="https://www.youtube.com"><span class="favorite-icon"><svg class="icon"><use href="#i-play"/></svg></span><span class="favorite-label">YouTube</span></a>
+   <a class="favorite" href="https://github.com"><span class="favorite-icon"><svg class="icon"><use href="#i-code"/></svg></span><span class="favorite-label">GitHub</span></a>
+   <a class="favorite" href="https://www.reddit.com"><span class="favorite-icon"><svg class="icon"><use href="#i-reddit"/></svg></span><span class="favorite-label">Reddit</span></a>
+   <a class="favorite" href="https://www.wikipedia.org"><span class="favorite-icon"><svg class="icon"><use href="#i-globe"/></svg></span><span class="favorite-label">Wikipedia</span></a>
+   <a class="favorite" href="https://x.com"><span class="favorite-icon"><svg class="icon"><use href="#i-x"/></svg></span><span class="favorite-label">X</span></a>
+   <a class="favorite" href="https://www.amazon.com"><span class="favorite-icon"><svg class="icon"><use href="#i-cart"/></svg></span><span class="favorite-label">Amazon</span></a>
+  </div>
+ </section>
+ <section class="section privacy-area" id="privacy">
+  <div>
+   <h2 class="privacy-title">Privacy Report</h2>
+   <div class="privacy-card"><span class="privacy-icon"><svg class="icon"><use href="#i-shield"/></svg></span><div class="privacy-copy"><strong>Your privacy at a glance</strong>Manage your privacy settings and learn about SafiWin's available protections.</div></div>
+  </div>
+  <aside class="customize" aria-label="Start page customization">
+   <h3 class="customize-title">Customize Start Page</h3>
+   <label><svg class="icon"><use href="#i-star"/></svg>Favorites<input type="checkbox" checked data-section="favorites"></label>
+   <label><svg class="icon"><use href="#i-shield"/></svg>Privacy Report<input type="checkbox" checked data-section="privacy"></label>
+   <label><svg class="icon"><use href="#i-grid"/></svg>Dock<input type="checkbox" checked data-section="dock"></label>
+   <label><svg class="icon"><use href="#i-image"/></svg>Background<input type="checkbox" checked data-section="background"></label>
+   <div class="rule"></div>
+   <div class="backgrounds"><button type="button" class="swatch active" aria-label="Blue lavender background" data-bg="blue"></button><button type="button" class="swatch alt" aria-label="Midnight blue background" data-bg="midnight"></button></div>
+  </aside>
+ </section>
+</main>
+<nav class="dock-wrap" id="dock" aria-label="Quick links"><div class="dock">
+ <a class="finder" href="https://www.microsoft.com" title="Windows"><svg class="icon"><use href="#i-window"/></svg></a>
+ <a class="launch" href="https://www.microsoft.com/store" title="Apps"><svg class="icon"><use href="#i-grid"/></svg></a>
+ <a class="safari" href="https://www.apple.com/safari/" title="Safari"><svg class="icon"><use href="#i-compass"/></svg></a>
+ <a class="mail" href="https://outlook.live.com" title="Mail"><svg class="icon"><use href="#i-mail"/></svg></a>
+ <a class="maps" href="https://maps.google.com" title="Maps"><svg class="icon"><use href="#i-map"/></svg></a>
+ <a class="photos" href="https://photos.google.com" title="Photos"><svg class="icon"><use href="#i-image"/></svg></a>
+ <a class="music" href="https://music.youtube.com" title="Music"><svg class="icon"><use href="#i-music"/></svg></a>
+ <a class="settings" href="https://support.microsoft.com/windows" title="Settings"><svg class="icon"><use href="#i-settings"/></svg></a>
+ <span class="dock-sep"></span>
+ <a class="downloads" href="https://www.microsoft.com" title="Downloads"><svg class="icon"><use href="#i-download"/></svg></a>
+ <a class="trash" href="https://support.microsoft.com" title="Recycle Bin"><svg class="icon"><use href="#i-trash"/></svg></a>
+</div></nav>
+<script>
+(function(){
+ const time=document.getElementById('time'),date=document.getElementById('date');
+ function tick(){const d=new Date();time.textContent=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',hour12:false});date.textContent=d.toLocaleDateString([], {weekday:'long',month:'long',day:'numeric'});}
+ tick();setInterval(tick,1000);
+ document.getElementById('searchForm').addEventListener('submit',e=>{
+   e.preventDefault();const q=document.getElementById('query').value.trim();if(!q)return;
+   const hasProtocol=/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(q);
+   const looksLikeHost=/^[^\s]+\.[^\s]+$/.test(q);
+   location.href=hasProtocol?q:(looksLikeHost?'https://'+q:'https://www.google.com/search?q='+encodeURIComponent(q));
+ });
+ document.querySelectorAll('[data-section]').forEach(c=>c.addEventListener('change',()=>{
+   const el=document.getElementById(c.dataset.section);if(el)el.style.display=c.checked?'':'none';
+ }));
+ document.querySelectorAll('[data-bg]').forEach(b=>b.addEventListener('click',()=>{
+   document.querySelectorAll('[data-bg]').forEach(x=>x.classList.remove('active'));b.classList.add('active');
+   const w=document.querySelector('.wallpaper');
+   if(b.dataset.bg==='midnight'){w.style.background='radial-gradient(ellipse at 78% 5%,rgba(91,142,215,.35),transparent 36%),linear-gradient(135deg,#0c2545 0%,#244b78 48%,#4d6695 100%)';document.querySelector('.wave path').setAttribute('fill','#070b14');}
+   else{w.style.background='radial-gradient(ellipse at 78% 5%,rgba(255,255,255,.35),transparent 36%),linear-gradient(135deg,#8fb5eb 0%,#b5c5f2 48%,#e1d9f2 100%)';document.querySelector('.wave path').setAttribute('fill','#09090d');}
+ }));
+})();
+</script>
+</body></html>
