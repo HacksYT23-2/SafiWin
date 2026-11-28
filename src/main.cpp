@@ -11,6 +11,10 @@
 #include <vector>
 #include <algorithm>
 #include <cstring>
+#include <objidl.h>
+using std::min;
+using std::max;
+#include <gdiplus.h>
 #include "WebView2.h"
 
 // ── IDs ──────────────────────────────────────────────────────
@@ -282,11 +286,23 @@ static bool DrawIconFile(HDC dc,const wchar_t* name,const RECT& rc,int size,BYTE
 }
 
 // ── Drawing ───────────────────────────────────────────────────
-static void FillRound(HDC dc,const RECT& r,COLORREF fill,COLORREF line,int radius){
-    HBRUSH b=CreateSolidBrush(fill);HPEN p=CreatePen(PS_SOLID,1,line);
-    HGDIOBJ ob=SelectObject(dc,b),op=SelectObject(dc,p);
-    RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);
-    SelectObject(dc,ob);SelectObject(dc,op);DeleteObject(b);DeleteObject(p);
+// Anti-aliased rounded rectangle
+static void FillRound(HDC dc,const RECT& r,COLORREF fill,COLORREF line,int d){
+    using namespace Gdiplus;
+    Graphics g(dc);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    REAL x=r.left+0.5f,y=r.top+0.5f,w=r.right-r.left-1.0f,h=r.bottom-r.top-1.0f;
+    GraphicsPath path;
+    path.AddArc(x,y,(REAL)d,(REAL)d,180,90);
+    path.AddArc(x+w-d,y,(REAL)d,(REAL)d,270,90);
+    path.AddArc(x+w-d,y+h-d,(REAL)d,(REAL)d,0,90);
+    path.AddArc(x,y+h-d,(REAL)d,(REAL)d,90,90);
+    path.CloseFigure();
+    SolidBrush brush(Color(255,GetRValue(fill),GetGValue(fill),GetBValue(fill)));
+    Pen pen(Color(255,GetRValue(line),GetGValue(line),GetBValue(line)),1.0f);
+    g.FillPath(&brush,&path);
+    g.DrawPath(&pen,&path);
 }
 
 static void DrawTabBar(HDC dc,int width){
@@ -740,6 +756,8 @@ LRESULT CALLBACK WndProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
 int WINAPI WinMain(HINSTANCE hInst,HINSTANCE,LPSTR,int nShow){
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     InitCommonControls();
+    Gdiplus::GdiplusStartupInput gdiInput;ULONG_PTR gdiToken=0;
+    Gdiplus::GdiplusStartup(&gdiToken,&gdiInput,nullptr);
     WNDCLASSEX wc={sizeof(wc)};
     wc.lpfnWndProc=WndProc;wc.hInstance=hInst;
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
@@ -764,6 +782,7 @@ int WINAPI WinMain(HINSTANCE hInst,HINSTANCE,LPSTR,int nShow){
         TranslateMessage(&msg);DispatchMessage(&msg);
     }
     if(appIcon && appIcon!=LoadIcon(nullptr,IDI_APPLICATION)) DestroyIcon(appIcon);
+    Gdiplus::GdiplusShutdown(gdiToken);
     CoUninitialize();
     return(int)msg.wParam;
 }

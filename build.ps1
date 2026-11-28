@@ -8,6 +8,7 @@ g++ src/main.cpp -o SafariBrowser.exe `
     -lole32 `
     -luuid `
     -ldwmapi `
+    -lgdiplus `
     -lshell32 `
     -mwindows `
     -std=c++17 `
